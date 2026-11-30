@@ -1,0 +1,46 @@
+---
+id: aix-01m8q49ap7bd
+title: Writable folder Playbooks and new Skills
+status: open
+type: task
+priority: 2
+mode: afk
+created: '2026-11-30T21:03:01.822572628Z'
+updated: '2026-11-30T21:03:02.462802194Z'
+parent: aix-01m8q3rdwhj4
+tags:
+- ready-for-agent
+acceptance:
+- title: 'writable: true mounts each Skill read-write; on a git Playbook it is refused'
+  done: false
+- title: Writable skills/ folders are mounted at /aishell/playbooks/<name>/skills/ and listed in AISHELL_PLAYBOOKS_WRITABLE
+  done: false
+- title: ~/.agents/skills is writable by the Sandbox user so ln -s works
+  done: false
+- title: Writable wins over read-only when duplicates collapse
+  done: false
+- title: Host-check command for check 3 is given to the user and its result recorded on the ticket
+  done: false
+- title: CONFIGURATION.md documents writable Playbooks, the env var, the ln -s bridge and the ~/.agents migration
+  done: false
+deps:
+- aix-01m8q49a95e8
+---
+
+## Parent
+
+Playbooks: pinned, declared Skills for every Sandbox (aix-01m8q3rdwhj4)
+
+## What to build
+
+A user marks a folder Playbook writable so agents can edit its **Skills** and create new ones from inside the **Sandbox**; the motivating case is declaring host `~/.agents` as a global writable Playbook.
+
+- `writable: true` in map form, folder Playbooks only; on a git Playbook it is a config error.
+- Each Skill of a writable Playbook is mounted read-write; edits reach the host.
+- The writable Playbook's whole `skills/` folder is also mounted read-write at `/aishell/playbooks/<name>/skills/`; `AISHELL_PLAYBOOKS_WRITABLE` lists those paths.
+- The container-only `~/.agents/skills` is writable by the Sandbox user, so a new Skill can be linked in with `ln -s /aishell/playbooks/<name>/skills/<new> ~/.agents/skills/<new>` and used in the same session; it is mounted normally from the next start.
+- A linked Skill that breaks the layout rules is caught (and refuses) at the next start.
+- When duplicates collapse, writable wins over read-only.
+- Docs: writable Playbooks, the env var, the `ln -s` bridge, migrating host `~/.agents` to a global Playbook.
+
+Host-only check (hand the user exact commands): (3) OpenCode follows symlinked Skill folders. If not, document that OpenCode sees linked Skills only after the next start.

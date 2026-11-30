@@ -1,0 +1,49 @@
+---
+id: aix-01m8q4996myy
+title: Folder Playbook delivers Skills to every Harness
+status: open
+type: task
+priority: 2
+mode: afk
+created: '2026-11-30T21:03:00.308811748Z'
+updated: '2026-11-30T21:03:00.527190778Z'
+parent: aix-01m8q3rdwhj4
+tags:
+- ready-for-agent
+acceptance:
+- title: A folder Playbook's Skills appear under ~/.agents/skills in the docker argv as read-only per-Skill mounts
+  done: false
+- title: Claude Code launch argv and shell alias argv both carry --add-dir when the plan has Skills, and stay byte-identical to each other
+  done: false
+- title: With no playbooks key the docker argv is byte-identical to today's
+  done: false
+- title: Missing folder, missing SKILL.md and missing or mismatched name each stop the start naming the Skill
+  done: false
+- title: 'Global and project playbooks lists concatenate; extends: none replaces'
+  done: false
+- title: Host-check commands for checks 1 and 2 are given to the user and their results recorded on the ticket
+  done: false
+- title: CONFIGURATION.md and HARNESSES.md document folder Playbooks
+  done: false
+---
+
+## Parent
+
+Playbooks: pinned, declared Skills for every Sandbox (aix-01m8q3rdwhj4)
+
+## What to build
+
+A user lists a local folder in `playbooks:` (project or global config) and, on the next start, every enabled **Harness** in the **Sandbox** sees that folder's **Skills**. This is the tracer bullet: it builds the `aishell.playbook` seam (`resolve` → delivery plan) and wires the plan into the docker argv and into Claude Code's launch argv.
+
+- `playbooks` is a known config key holding a list; global and project lists concatenate under `extends: global`, the project list replaces under `extends: none`.
+- A string entry with no `#` is a folder path: relative to the project folder in the project config, to `~/.aishell/` in the global config, `~` expanded.
+- Layout: `skills/<name>/SKILL.md`, one level deep, no manifest. The Skill's `SKILL.md` must carry a `name` equal to its folder.
+- Errors stop the start, naming the Playbook and the Skill: missing folder, Skill folder without `SKILL.md`, `name` missing or not matching the folder.
+- When the plan has Skills: a container-only folder at `~/.agents/skills` (hiding any host-mounted `~/.agents/skills`), one read-only mount per Skill inside it; a container-only `--add-dir` folder for Claude Code whose `.claude/skills` is a symlink to `~/.agents/skills`; Claude Code's launch argv gains `--add-dir <folder>` in both the container launch and the shell alias.
+- No Playbooks: argv byte-identical to today's.
+- Nothing is written to host Harness config folders or the project.
+- Docs: CONFIGURATION.md Playbooks section (folder entries, layout, naming rule); HARNESSES.md note on how each Harness sees Playbook Skills.
+
+Host-only checks (no Docker in the agent sandbox; hand the user exact commands): (1) per-Skill mounts inside the container-only `~/.agents/skills` leave no empty folders in a host-mounted `~/.agents`; (2) Claude Code loads Skills through an `--add-dir` folder whose `.claude/skills` is a symlink. If (2) fails, fall back to a second container-only folder carrying the same per-Skill mounts.
+
+See ADR 0014 and the skill-discovery research document on the epic.

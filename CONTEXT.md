@@ -116,3 +116,15 @@ _Avoid_: vault, key proxy
 **Runtime**:
 The OCI runtime Docker starts a Sandbox with — `runc` (default) or `runsc` (gVisor). A per-project key independent of the Security profile, reported by `aishell check`.
 _Avoid_: backend, engine, isolation level
+
+**Playbook**:
+A versioned source of artifacts a project or user declares in config so they appear in every **Sandbox**: a git repository held at a **Playbook pin**, or a local folder taken as it stands. Skills are the first artifact kind; later kinds join Skill as siblings, not as new kinds of Playbook.
+_Avoid_: skill pack, bundle, library, repo (a Playbook may be a folder)
+
+**Skill**:
+One artifact a **Playbook** carries: a folder holding a `SKILL.md` and its supporting files, named by its folder, that every enabled **Harness** in the **Sandbox** can discover.
+_Avoid_: plugin, command, prompt
+
+**Playbook pin**:
+The full commit sha a git **Playbook** is held at. Never a tag, branch or short sha: a pin cannot move, so a Playbook's content changes only when someone edits the pin.
+_Avoid_: version, ref, tag
