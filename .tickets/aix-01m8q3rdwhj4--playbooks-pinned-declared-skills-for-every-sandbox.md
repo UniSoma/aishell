@@ -6,13 +6,15 @@ type: epic
 priority: 2
 mode: afk
 created: '2026-11-30T20:53:48.049339715Z'
-updated: '2026-11-30T22:43:48.613245464Z'
+updated: '2026-11-30T23:18:42.288674123Z'
 tags:
 - ready-for-agent
 acceptance:
 - title: The user reruns host check 1 cases B, D and E (wip/land/playbooks-host-check-1.sh) against the built feature and the result is recorded on the epic
   done: false
 - title: The user runs host check 3 (wip/land/playbooks-host-check-3.sh) and the result is recorded on the epic
+  done: false
+- title: The user runs the duplicate mount point host check (`docker run --rm -v /tmp:/x --mount type=tmpfs,destination=/x alpine true`) and the result is recorded on the epic
   done: false
 ---
 

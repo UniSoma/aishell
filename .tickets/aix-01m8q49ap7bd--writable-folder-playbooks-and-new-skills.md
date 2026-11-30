@@ -6,7 +6,7 @@ type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:01.822572628Z'
-updated: '2026-11-30T22:43:48.359609804Z'
+updated: '2026-11-30T23:18:42.062972783Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
@@ -20,6 +20,8 @@ acceptance:
 - title: Writable wins over read-only when duplicates collapse
   done: false
 - title: CONFIGURATION.md documents writable Playbooks, the env var, the ln -s bridge and the ~/.agents migration
+  done: false
+- title: With no bind covering ~/.agents, ~/.agents inside the Sandbox is owned by the Sandbox user
   done: false
 deps:
 - aix-01m8q49a95e8
@@ -44,3 +46,4 @@ A user marks a folder Playbook writable so agents can edit its **Skills** and cr
 ### Decisions
 
 - Host check 3 (`wip/land/playbooks-host-check-3.sh`: OpenCode follows a symlinked Skill folder; needs a harness volume with OpenCode) moved to the epic's close, so this ticket lands without a host check. If it fails, OpenCode sees linked Skills only after the next start; that is documented, not fixed ("agree with (a)", user, 2026-11-30T22:43Z).
+- When no bind covers `~/.agents`, Docker creates it inside the Sandbox as the parent of the `~/.agents/skills` tmpfs, owned by root; aishell makes it owned by the Sandbox user. Item 3 ("1. (a) 2. yes 3. yes", user, 2026-11-30T23:17Z).
