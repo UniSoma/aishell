@@ -10,6 +10,7 @@
             [aishell.validation :as validation]
             [aishell.config :as cfg]
             [aishell.harness :as harness]
+            [aishell.playbook :as playbook]
             [aishell.docker.volume :as vol]))
 
 (defn read-git-identity
@@ -72,21 +73,6 @@
     "1000"
     (-> (p/shell {:out :string} "id" "-g") :out str/trim)))
 
-(defn- parse-mount-string
-  "Parse mount string 'source' or 'source:dest'.
-   Smart colon parsing: detect Windows drive letter (X:/) to avoid splitting on it.
-   Returns [source dest] where dest is nil for source-only mounts."
-  [mount-str]
-  (if (re-matches #"^[A-Za-z]:[/\\].*" mount-str)
-    ;; Windows absolute path with drive letter — find colon AFTER drive letter
-    (if-let [idx (str/index-of mount-str ":" 2)]
-      [(subs mount-str 0 idx) (subs mount-str (inc idx))]
-      [mount-str nil])
-    ;; Unix path or relative path — split on first colon
-    (if-let [idx (str/index-of mount-str ":")]
-      [(subs mount-str 0 idx) (subs mount-str (inc idx))]
-      [mount-str nil])))
-
 (defn- normalize-mount-source
   "Normalize mount source path for Docker Desktop.
    On Windows: converts backslashes to forward slashes.
@@ -109,15 +95,9 @@
          (mapcat
           (fn [mount]
             (let [mount-str (str mount)
-                  [source dest] (parse-mount-string mount-str)
+                  [source dest] (util/parse-mount-string mount-str)
                   source (util/expand-path source)
-                  dest (if dest
-                         dest  ; Explicit dest: trust user (container path)
-                         (if (fs/windows?)
-                            ;; Windows source-only: map under container home
-                           (str "/home/developer/" (fs/file-name source))
-                            ;; Unix source-only: same path
-                           source))]
+                  dest (util/mount-dest source dest)]
               (if (fs/exists? source)
                 ["-v" (str (normalize-mount-source source) ":" dest)]
                 (do
@@ -310,7 +290,7 @@
   [config]
   (validation/refused-entries
    {:docker-args (docker-arg-tokens config)
-    :mount-sources (map #(util/expand-path (first (parse-mount-string (str %))))
+    :mount-sources (map #(util/expand-path (first (util/parse-mount-string (str %))))
                         (:mounts config))}))
 
 (defn- build-harness-volume-args
@@ -339,9 +319,11 @@
 (defn- build-harness-alias-env-args
   "Build -e flags for harness aliases inside the container.
    Passes full command strings so the entrypoint can create shell aliases.
-   The argv comes from the registry's interpreter — the same one the container
-   launch path uses — so an alias cannot drift from `aishell <harness>`."
-  [config state]
+   The argv comes from the registry's interpreter, the same one the container
+   launch path uses, so an alias cannot drift from `aishell <harness>`.
+   `playbook-dir` is the Claude --add-dir folder, or nil without Playbook
+   Skills."
+  [config state playbook-dir]
   (let [harness-args (get config :harness_args {})
         skip-perms? (harness/skip-permissions?
                      (System/getenv harness/skip-permissions-env-var))]
@@ -350,6 +332,7 @@
                  (when (get state state-key)
                    (let [argv (harness/launch-argv descriptor
                                                    {:skip-permissions? skip-perms?
+                                                    :playbook-dir playbook-dir
                                                     :default-args (get harness-args id [])})]
                      (when (or (get-in descriptor [:alias :always?]) (next argv))
                        ["-e" (str "HARNESS_ALIAS_" (str/upper-case subcommand)
@@ -668,17 +651,58 @@
                    (mapcat (fn [path] ["-v" (str path ":" path ":ro")])))
              harness-credential-files)))
 
+(defn- build-playbook-args
+  "Build the docker run mounts for a Playbook plan: a container-only tmpfs at
+   ~/.agents/skills and one read-only mount per Skill inside it. Empty when
+   the plan has no Skills."
+  [plan home]
+  (if-let [skills (seq (:skills plan))]
+    (let [target (playbook/skills-target home)]
+      (into ["--mount" (str "type=tmpfs,destination=" target)]
+            (mapcat (fn [{:keys [name host-path]}]
+                      ["-v" (str (normalize-mount-source host-path) ":" target "/" name ":ro")])
+                    skills)))
+    []))
+
+(defn- build-playbook-env-args
+  "Build the env var naming the --add-dir folder the entrypoint creates, when
+   the plan has Skills and an enabled harness reads them only through an extra
+   directory. Empty otherwise."
+  [plan state]
+  (if-let [dir (playbook/claude-add-dir plan)]
+    (if (some :add-dir-flag (enabled-harnesses state))
+      ["-e" (str "AISHELL_CLAUDE_ADD_DIR=" dir)]
+      [])
+    []))
+
+(defn- ensure-playbook-host-dirs!
+  "Create the plan's missing host folders under a bind covering
+   ~/.agents/skills, as the user, so Docker does not create them as root.
+   A folder that cannot be created exits 1 through output/error naming it."
+  [plan]
+  (doseq [dir (:host-dirs plan)]
+    (try
+      (fs/create-dirs dir)
+      (catch Exception e
+        (output/error (str "Cannot create " dir " for Playbook Skills: " (.getMessage e)))))))
+
 (defn- build-docker-args-internal
   "Build the docker run argument vector shared by build-docker-args and
-   build-docker-args-for-exec."
+   build-docker-args-for-exec. Exits through output/error on a refused entry,
+   a Playbook layout error or a host folder it cannot create, and creates the
+   Playbook plan's missing host folders before building."
   [{:keys [project-dir image-tag config state git-identity skip-pre-start skip-interactive container-name tty-flags harness-volume-name unsafe-docker-args]}]
   ;; Refuse before anything below creates host config paths
   (validation/check-refused-entries! (refused-entries config) unsafe-docker-args)
-  (let [security-args (build-security-args (cfg/resolve-security-profile config))
+  (let [home (util/get-home)
+        plan (playbook/resolve config project-dir home)
+        _ (when-let [error (first (:errors plan))]
+            (output/error error))
+        _ (ensure-playbook-host-dirs! plan)
+        security-args (build-security-args (cfg/resolve-security-profile config))
         uid (get-uid)
         gid (get-gid)
-        home (util/get-home)
-        container-home (if (fs/windows?) "/home/developer" home)]
+        container-home (util/container-home home)]
     (-> ["docker" "run" "--rm" "--init"]
         (into tty-flags)
         (cond-> container-name (into ["--name" container-name]))
@@ -730,11 +754,14 @@
         ;; Harness aliases for interactive shell use
         ;; Skipped for non-interactive launches such as exec
         (cond-> (not skip-interactive)
-          (into (build-harness-alias-env-args config state)))
+          (into (build-harness-alias-env-args config state (playbook/claude-add-dir plan))))
 
         ;; Config: mounts
         (cond-> (:mounts config)
           (into (build-mount-args (:mounts config))))
+
+        ;; Playbook Skills: after mounts, so they sit over a host ~/.agents
+        (into (build-playbook-args plan home))
 
         ;; Config: env
         (cond-> (:env config)
@@ -742,6 +769,9 @@
 
         ;; Harness-owned runtime environment overrides ordinary config env
         (into (build-harness-runtime-env-args state))
+
+        ;; Playbook env after config env, so config cannot override it
+        (into (build-playbook-env-args plan state))
 
         ;; Config: ports
         (cond-> (:ports config)

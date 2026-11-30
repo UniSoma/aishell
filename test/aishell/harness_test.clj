@@ -256,3 +256,26 @@
            (harness/setup-flag-desc (harness/descriptor :claude))))
     (is (= "Include Pi coding agent (optional: =VERSION)"
            (harness/setup-flag-desc (harness/descriptor :pi))))))
+
+
+(deftest playbook-dir-adds-one-add-dir-token-for-claude-only
+  (testing "Claude gets --add-dir=<dir> as one token after its fixed prefix"
+    (is (= ["claude" "--dangerously-skip-permissions" "--add-dir=/aishell/claude-playbooks"
+            "--model" "opus" "fix the bug"]
+           (harness/launch-argv (harness/descriptor :claude)
+                                {:skip-permissions? true
+                                 :playbook-dir "/aishell/claude-playbooks"
+                                 :default-args ["--model" "opus"]
+                                 :cli-args ["fix the bug"]}))))
+  (testing "the prompt stays the last token, not a value of --add-dir"
+    (is (= ["claude" "--add-dir=/d" "fix the bug"]
+           (harness/launch-argv (harness/descriptor :claude)
+                                {:playbook-dir "/d" :cli-args ["fix the bug"]}))))
+  (testing "a nil dir adds nothing"
+    (is (= ["claude" "x"]
+           (harness/launch-argv (harness/descriptor :claude) {:cli-args ["x"]}))))
+  (testing "a harness without :add-dir-flag ignores the dir"
+    (doseq [d (remove :add-dir-flag harness/registry)]
+      (is (= (harness/launch-argv d {:cli-args ["x"]})
+             (harness/launch-argv d {:playbook-dir "/d" :cli-args ["x"]}))
+          (:label d)))))

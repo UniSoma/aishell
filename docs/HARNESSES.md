@@ -929,6 +929,17 @@ harnesses:
     args: ["--print", "hello"]
 ```
 
+### Playbook Skills
+
+Skills declared as Playbooks in `config.yaml` (see [playbooks](CONFIGURATION.md#playbooks)) reach every enabled Harness:
+
+| Harness | How it finds Playbook Skills |
+|---------|------------------------------|
+| OpenCode, Codex CLI, Gemini CLI, GitHub Copilot CLI, Pi, omp | Reads `~/.agents/skills`, where aishell mounts each Skill |
+| Claude Code | Does not read `~/.agents/skills`. aishell starts it with `--add-dir` pointing at a folder whose `.claude/skills` links to `~/.agents/skills`, in both `aishell claude` and the `claude` shell alias |
+
+`aishell exec claude ...` runs the command as you typed it, so it gets the Skills under `~/.agents/skills` but no `--add-dir`.
+
 ## Authentication Quick Reference
 
 ### OAuth Authentication

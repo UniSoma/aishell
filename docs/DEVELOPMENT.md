@@ -68,6 +68,7 @@ aishell/
 │   ├── cli.clj               # Command parsing and dispatch
 │   ├── run.clj               # Container lifecycle orchestration
 │   ├── config.clj            # Configuration loading and merging
+│   ├── playbook.clj          # Playbook delivery plan (Skills, layout errors, host folders)
 │   ├── state.clj             # State persistence (state.edn)
 │   ├── docker/
 │   │   ├── base.clj          # Base image customization (three-tier chain)
@@ -105,6 +106,7 @@ aishell/
 - **docker/volume.clj:** Harness volume hashing, creation, population, listing, pruning; the VSCode server volume's creation and status
 - **info.clj:** Display the project's resource caps, Security profile and image stack info (the Foundation image's contents, Base image and Project extension status, harnesses)
 - **config.clj:** Load and merge YAML configs (global + project)
+- **playbook.clj:** Resolve the `playbooks` config into a delivery plan: the Skills to mount, the layout errors that stop the start, and the host folders to create first
 - **run.clj:** High-level container lifecycle (detection, pre-start, exec)
 - **state.clj:** Read/write EDN state (foundation-hash, harness-volume-name, etc.)
 - **migration.clj:** Version migration warnings and markers
@@ -252,12 +254,13 @@ top of the namespace documents every key; the required ones are `:id`,
  :runtime-env {"CURSOR_AUTO_UPDATE" "false"}}
 ```
 
-Optional keys, each read by exactly one derivation:
+Optional keys, each read by one derivation unless its row names more:
 
 | Key | Effect |
 |-----|--------|
 | `:fixed-args` | argv flags inserted before user args on every launch |
 | `:skip-permissions-flag` | flag added when skip-permissions is in effect |
+| `:add-dir-flag` | flag that points the harness at an extra directory; marks a harness that reads Playbook Skills only through one, so it gets `<flag>=<dir>` when the start has Playbook Skills; read by `launch-argv` and, to set the folder's env var, by `docker/run.clj` ([ADR 0014](adr/0014-playbooks-pinned-by-sha-and-delivered-through-agents-skills.md)) |
 | `:alias` | emit a shell alias in the sandbox; `{:always? false}` means only when it has args |
 | `:config-paths` | home-relative dirs/files created on the host and mounted into the container |
 | `:credentials-file-env` | env var naming a host credentials file to mount read-only |

@@ -4,7 +4,8 @@
             [clojure.string :as str]
             [aishell.config :as config]
             [aishell.harness :as harness]
-            [aishell.output :as output]))
+            [aishell.output :as output]
+            [aishell.util :as util]))
 
 (deftest resolve-claude-isolation-defaults-to-shared
   (testing "absent key defaults to :shared"
@@ -196,3 +197,52 @@
     (binding [*err* err]
       (config/validate-config {:security_profile "strict"} "/p/config.yaml"))
     (is (not (str/includes? (str err) "Unknown config keys")))))
+
+
+(deftest playbooks-is-a-known-key
+  (is (= "" (captured-warnings #(config/validate-config {:playbooks ["pb"]} "/x/config.yaml")))))
+
+(deftest playbooks-lists-concatenate-global-then-project
+  (is (= ["/g/one" "two"]
+         (:playbooks (config/merge-configs {:playbooks ["/g/one"]} {:playbooks ["two"]}))))
+  (is (= ["two"] (:playbooks (config/merge-configs {} {:playbooks ["two"]}))))
+  (is (not (contains? (config/merge-configs {:env {:A "1"}} {}) :playbooks))))
+
+(defn- with-configs
+  "Write global and project config.yaml text (nil skips one) under temp HOME
+   and project folders, then call (f project-dir home)."
+  [global-yaml project-yaml f]
+  (let [home (str (fs/create-temp-dir))
+        project (str (fs/create-temp-dir))]
+    (try
+      (when global-yaml
+        (fs/create-dirs (fs/path home ".aishell"))
+        (spit (str (fs/path home ".aishell" "config.yaml")) global-yaml))
+      (when project-yaml
+        (fs/create-dirs (fs/path project ".aishell"))
+        (spit (str (fs/path project ".aishell" "config.yaml")) project-yaml))
+      (with-redefs [util/get-home (constantly home)]
+        (f project home))
+      (finally
+        (fs/delete-tree home)
+        (fs/delete-tree project)))))
+
+(deftest global-playbook-folders-resolve-against-the-global-config-folder
+  (with-configs "playbooks:\n  - mine\n  - /abs/pb\n  - ~/pb\n  - https://x/y.git#abc\n" nil
+    (fn [project home]
+      (is (= [(str (fs/path home ".aishell" "mine")) "/abs/pb" "~/pb" "https://x/y.git#abc"]
+             (:playbooks (config/load-config project)))))))
+
+(deftest extends-none-drops-global-playbooks
+  (with-configs "playbooks:\n  - mine\n" "extends: none\nplaybooks:\n  - local\n"
+    (fn [project _]
+      (is (= ["local"] (:playbooks (config/load-config project))))))
+  (with-configs "playbooks:\n  - mine\n" "playbooks:\n  - local\n"
+    (fn [project home]
+      (is (= [(str (fs/path home ".aishell" "mine")) "local"]
+             (:playbooks (config/load-config project)))))))
+
+
+(deftest playbooks-written-as-a-string-warns
+  (is (str/includes? (captured-warnings #(config/validate-config {:playbooks "~/pb"} "/x/config.yaml"))
+                     "playbooks in /x/config.yaml must be a list")))

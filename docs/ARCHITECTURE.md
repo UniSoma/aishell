@@ -350,6 +350,7 @@ Each namespace handles one concern:
 |-----------|----------------|---------------|
 | `aishell.cli` | Command-line interface | Argument parsing, command dispatch, help text |
 | `aishell.config` | Configuration loading | YAML parsing, global+project merge, validation |
+| `aishell.playbook` | Playbook delivery plan | `resolve`: the Skills to mount in `~/.agents/skills`, layout errors, host folders to create under a covering bind ([ADR 0014](adr/0014-playbooks-pinned-by-sha-and-delivered-through-agents-skills.md)) |
 | `aishell.run` | Container orchestration | Harness routing, security checks, `docker run` exec |
 | `aishell.state` | Build state persistence | Read/write `~/.aishell/state.edn` |
 | `aishell.output` | Terminal formatting | Colored output, error handling |

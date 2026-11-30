@@ -24,6 +24,9 @@
 ;;   :version-key              setup-state version pin, always `:<id>-version`
 ;;   :fixed-args               argv flags always inserted before user args
 ;;   :skip-permissions-flag    flag added when skip-permissions is in effect
+;;   :add-dir-flag             flag that points the harness at an extra
+;;                             directory; presence = it reads Playbook Skills
+;;                             only through one (ADR 0014)
 ;;   :alias                    presence = emits a shell alias in the sandbox;
 ;;                             {:always? bool}; false means "only when it has args"
 ;;   :install                  {:kind :npm|:github-release, …}
@@ -49,6 +52,7 @@
     :state-key :with-claude
     :version-key :claude-version
     :skip-permissions-flag "--dangerously-skip-permissions"
+    :add-dir-flag "--add-dir"
     :alias {:always? true}
     :install {:kind :npm :package "@anthropic-ai/claude-code"}
     :config-paths [{:path [".claude"] :type :dir}
@@ -207,13 +211,19 @@
   "Final launch argv for `descriptor` under the given runtime inputs:
 
      :skip-permissions?  whether the skip-permissions override is in effect
+     :playbook-dir       the extra directory, whose .claude/skills links to
+                         ~/.agents/skills, for a harness that reads Playbook
+                         Skills only through one, or nil
      :default-args       `harness_args` defaults from config
      :cli-args           arguments the user passed on the command line
 
    Config defaults precede CLI args so that CLI args win by position."
-  [descriptor {:keys [skip-permissions? default-args cli-args]}]
-  (let [{:keys [subcommand fixed-args skip-permissions-flag]} descriptor
+  [descriptor {:keys [skip-permissions? playbook-dir default-args cli-args]}]
+  (let [{:keys [subcommand fixed-args skip-permissions-flag add-dir-flag]} descriptor
         prefix (cond-> [subcommand]
                  (and skip-permissions? skip-permissions-flag) (conj skip-permissions-flag)
-                 (seq fixed-args) (into fixed-args))]
+                 (seq fixed-args) (into fixed-args)
+                 ;; One token: Claude's --add-dir takes several values, so a separate
+                 ;; value would let it swallow the user's prompt or subcommand
+                 (and playbook-dir add-dir-flag) (conj (str add-dir-flag "=" playbook-dir)))]
     (into prefix (concat default-args cli-args))))

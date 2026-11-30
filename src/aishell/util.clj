@@ -125,6 +125,36 @@
               (str/replace #"^~(?=[/\\]|$)" (get-home))
               expand-vars)))))
 
+(defn parse-mount-string
+  "Split mount string 'source' or 'source:dest' at its first colon, skipping
+   the one in a leading Windows drive letter (X:/). Returns [source dest];
+   dest is nil for a source-only mount and keeps any :ro or :rw suffix."
+  [mount-str]
+  (if (re-matches #"^[A-Za-z]:[/\\].*" mount-str)
+    (if-let [idx (str/index-of mount-str ":" 2)]
+      [(subs mount-str 0 idx) (subs mount-str (inc idx))]
+      [mount-str nil])
+    (if-let [idx (str/index-of mount-str ":")]
+      [(subs mount-str 0 idx) (subs mount-str (inc idx))]
+      [mount-str nil])))
+
+(defn container-home
+  "Home folder inside the Sandbox for host `home`: the same path on Unix,
+   /home/developer on Windows."
+  [home]
+  (if (fs/windows?) "/home/developer" home))
+
+(defn mount-dest
+  "Container path for a `mounts` entry with host `source` (already expanded)
+   and `dest` as written, which may be nil. An explicit dest is the user's
+   container path and is trusted as written; a source-only entry mounts at the
+   same path on Unix and under /home/developer on Windows."
+  [source dest]
+  (cond
+    dest dest
+    (fs/windows?) (str "/home/developer/" (fs/file-name source))
+    :else source))
+
 (defn config-dir
   "Get aishell config directory path (~/.aishell)."
   []

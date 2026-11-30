@@ -369,31 +369,32 @@
                                 ["config defaults for every harness" every-harness-args]]]
     (testing (str "skip-permissions " skip? " with " label)
       (with-redefs [harness/skip-permissions? (constantly skip?)]
-        (let [env-args (alias-env-args {:harness_args harness-args} all-enabled)
+        (let [env-args (alias-env-args {:harness_args harness-args} all-enabled nil)
               emitted (alias-names env-args)]
           (is (seq emitted))
           (doseq [harness-name emitted]
             (is (= (str/join " " (container-command harness-name
                                                     (get harness-args (keyword harness-name) [])
                                                     []
-                                                    skip?))
+                                                    skip?
+                                                    nil))
                    (alias-value env-args harness-name))
                 (str harness-name " alias must match its launch argv"))))))))
 
 (deftest alias-emission-rules-come-from-descriptor-capabilities
   (with-redefs [harness/skip-permissions? (constantly true)]
     (testing "claude, codex and copilot always emit; the rest only when they carry args"
-      (is (= ["claude" "codex" "copilot"] (alias-names (alias-env-args {} all-enabled)))))
+      (is (= ["claude" "codex" "copilot"] (alias-names (alias-env-args {} all-enabled nil)))))
     (testing "config defaults make the remaining harnesses emit"
       (is (= ["claude" "opencode" "codex" "copilot" "gemini" "pi" "omp"]
-             (alias-names (alias-env-args {:harness_args every-harness-args} all-enabled)))))
+             (alias-names (alias-env-args {:harness_args every-harness-args} all-enabled nil)))))
     (testing "a disabled harness emits nothing"
-      (is (empty? (alias-names (alias-env-args {:harness_args every-harness-args} {})))))))
+      (is (empty? (alias-names (alias-env-args {:harness_args every-harness-args} {} nil)))))))
 
 (deftest copilot-alias-never-carries-a-permissions-bypass
   (testing "the in-Sandbox alias is bare even with skip-permissions on"
     (with-redefs [harness/skip-permissions? (constantly true)]
-      (let [value (alias-value (alias-env-args {} all-enabled) "copilot")]
+      (let [value (alias-value (alias-env-args {} all-enabled nil) "copilot")]
         (is (= "copilot" value))
         (is (not-any? #{"--allow-all" "--yolo"} (str/split value #" ")))))))
 
@@ -401,14 +402,36 @@
   (testing "claude's alias carries the flag exactly when the launch argv does"
     (doseq [skip? [true false]]
       (with-redefs [harness/skip-permissions? (constantly skip?)]
-        (let [v (alias-value (alias-env-args {} all-enabled) "claude")]
+        (let [v (alias-value (alias-env-args {} all-enabled nil) "claude")]
           (is (= skip? (str/includes? v "--dangerously-skip-permissions")))
-          (is (= (str/join " " (container-command "claude" [] [] skip?)) v)))))))
+          (is (= (str/join " " (container-command "claude" [] [] skip? nil)) v)))))))
 
 (deftest shell-mode-has-no-harness-descriptor
   (testing "no harness command falls back to bash"
-    (is (= ["/bin/bash"] (container-command nil [] [] true)))
-    (is (= ["/bin/bash"] (container-command "bash" [] [] true)))))
+    (is (= ["/bin/bash"] (container-command nil [] [] true nil)))
+    (is (= ["/bin/bash"] (container-command "bash" [] [] true nil)))))
+
+
+(deftest playbook-skills-add-the-claude-add-dir-on-both-paths
+  (doseq [skip? [true false]]
+    (with-redefs [harness/skip-permissions? (constantly skip?)]
+      (let [dir "/aishell/claude-playbooks"
+            env-args (alias-env-args {:harness_args every-harness-args} all-enabled dir)
+            claude (alias-value env-args "claude")]
+        (testing "claude's alias carries --add-dir and matches its launch argv"
+          (is (str/includes? claude (str "--add-dir=" dir)))
+          (is (= (str/join " " (container-command "claude" ["--model" "opus"] [] skip? dir)) claude)))
+        (testing "--add-dir comes before the config defaults"
+          (is (< (str/index-of claude "--add-dir") (str/index-of claude "--model"))))
+        (testing "no other harness gets --add-dir"
+          (doseq [harness-name (remove #{"claude"} (alias-names env-args))]
+            (is (not (str/includes? (alias-value env-args harness-name) "--add-dir")) harness-name)
+            (is (= (str/join " " (container-command harness-name
+                                                    (get every-harness-args (keyword harness-name) [])
+                                                    []
+                                                    skip?
+                                                    dir))
+                   (alias-value env-args harness-name)))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Harness config-path and env-passthrough tables
@@ -894,3 +917,4 @@
 (deftest unknown-security-profile-stops-the-launch
   (is (str/includes? (str (:error (launch-outcome {:config {:security_profile "max"} :state {}})))
                      "security_profile")))
+

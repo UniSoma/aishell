@@ -8,11 +8,12 @@
             [clojure.string :as cstr]
             [aishell.util :as util]
             [aishell.harness :as harness]
-            [aishell.output :as output]))
+            [aishell.output :as output]
+            [aishell.playbook :as playbook]))
 
 (def known-keys
   "Valid config keys. Unknown keys trigger warning."
-  #{:mounts :env :ports :docker_args :pre_start :extends :harness_args :detection :pi_packages :update_check :claude_isolation :claude_shared_paths :resources :security_profile})
+  #{:mounts :env :ports :docker_args :pre_start :extends :harness_args :detection :pi_packages :update_check :claude_isolation :claude_shared_paths :resources :security_profile :playbooks})
 
 (def known-harnesses
   "Harness names accepted under `harness_args`, derived from the registry.
@@ -180,7 +181,7 @@
       (when (seq unknown)
         (output/warn (str "Unknown config keys in " source-path ": "
                           (clojure.string/join ", " (map name unknown))
-                          "\nValid keys: mounts, env, ports, docker_args, pre_start, extends, harness_args, detection, pi_packages, update_check, claude_isolation, claude_shared_paths, resources, security_profile"))))
+                          "\nValid keys: mounts, env, ports, docker_args, pre_start, extends, harness_args, detection, pi_packages, update_check, claude_isolation, claude_shared_paths, resources, security_profile, playbooks"))))
     (when-let [harness-args (:harness_args config)]
       (validate-harness-names harness-args source-path))
     (when-let [detection (:detection config)]
@@ -193,6 +194,8 @@
       (validate-claude-shared-paths paths source-path))
     (when-let [resources (:resources config)]
       (validate-resources resources source-path))
+    (when (and (contains? config :playbooks) (not (sequential? (:playbooks config))))
+      (output/warn (str "playbooks in " source-path " must be a list")))
     (when (and (contains? config :update_check)
                (not= source-path (global-config-path)))
       (output/warn (str "update_check in " source-path " will be ignored.\n"
@@ -266,7 +269,8 @@
 
 (defn merge-configs
   "Merge global-config and project-config with defined strategy.
-   - Lists (mounts, ports, docker_args, pi_packages, claude_shared_paths):
+   - Lists (mounts, ports, docker_args, pi_packages, claude_shared_paths,
+     playbooks):
      concatenate (global + project)
    - Maps (env, resources): shallow merge (project overrides global)
    - Map-of-lists (harness_args): merge keys, concatenate per-key lists
@@ -276,7 +280,7 @@
    - Detection: custom merge (enabled scalar, patterns map merge, allowlist concat)
    - Removes :extends key from result (internal-only)"
   [global-config project-config]
-  (let [list-keys #{:mounts :ports :docker_args :pi_packages :claude_shared_paths}
+  (let [list-keys #{:mounts :ports :docker_args :pi_packages :claude_shared_paths :playbooks}
         map-keys #{:env}
         map-of-lists-keys #{:harness_args}
         scalar-keys #{:pre_start :claude_isolation}
@@ -356,9 +360,11 @@
       (let [parsed (-> (slurp path)
                        yaml/parse-string
                        (validate-config path))
-            ;; Global-only keys must not come from project config.
+            ;; Global config: relative playbooks anchor at ~/.aishell.
+            ;; Project config: global-only keys are dropped.
             parsed (if (= path (global-config-path))
-                     parsed
+                     (cond-> parsed
+                       (contains? parsed :playbooks) (update :playbooks playbook/anchor-global-entries (util/config-dir)))
                      (dissoc parsed :pi_packages :update_check))]
         (cond-> parsed
           (contains? parsed :pre_start) (update :pre_start normalize-pre-start)

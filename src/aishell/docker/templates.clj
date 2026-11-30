@@ -537,6 +537,15 @@ if ! grep -q \".bash_aliases\" \"$HOME/.bashrc\" 2>/dev/null; then
     echo '[ -f ~/.bash_aliases ] && . ~/.bash_aliases' >> \"$HOME/.bashrc\"
 fi
 
+# Playbook Skills for Claude Code, which does not read ~/.agents/skills:
+# aishell sets AISHELL_CLAUDE_ADD_DIR when the start has Playbook Skills and
+# passes the same folder to Claude with --add-dir (ADR 0014).
+if [ -n \"${AISHELL_CLAUDE_ADD_DIR:-}\" ]; then
+    mkdir -p \"$AISHELL_CLAUDE_ADD_DIR/.claude\"
+    ln -sfn \"$HOME/.agents/skills\" \"$AISHELL_CLAUDE_ADD_DIR/.claude/skills\"
+    chown -hR \"$USER_ID:$GROUP_ID\" \"$AISHELL_CLAUDE_ADD_DIR\"
+fi
+
 # Add harness bin directories to PATH if they exist
 export PATH=\"$HOME/.local/bin:${BABASHKA_BBIN_BIN_DIR:-/usr/local/share/bbin/bin}:/usr/local/bin:$PATH\"
 

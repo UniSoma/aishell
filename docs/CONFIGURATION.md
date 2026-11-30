@@ -27,6 +27,7 @@ Complete reference for aishell configuration options, covering both the global (
   - [Secret scanning](#secret-scanning)
   - [claude_isolation](#claude_isolation)
   - [claude_shared_paths](#claude_shared_paths)
+  - [playbooks](#playbooks)
 - [Base Image Customization](#base-image-customization)
 - [Common Patterns](#common-patterns)
 
@@ -82,7 +83,7 @@ With `extends: global` (the default), aishell merges configs by data type:
 
 | Type | Keys | Behavior | Example |
 |------|------|----------|---------|
-| **Lists** | `mounts`, `ports`, `docker_args` | Concatenate (global + project) | Global: `["~/.gitconfig"]`<br/>Project: `["~/data:/data"]`<br/>Result: Both mounts |
+| **Lists** | `mounts`, `ports`, `docker_args`, `playbooks` | Concatenate (global + project) | Global: `["~/.gitconfig"]`<br/>Project: `["~/data:/data"]`<br/>Result: Both mounts |
 | **Maps** | `env`, `resources` | Shallow merge (project overrides global keys) | Global: `{DEBUG: "false"}`<br/>Project: `{DEBUG: "true"}`<br/>Result: `{DEBUG: "true"}` |
 | **Map-of-lists** | `harness_args` | Merge keys, concatenate per-harness lists | Global: `{claude: ["--verbose"]}`<br/>Project: `{claude: ["--model", "sonnet"]}`<br/>Result: `{claude: ["--verbose", "--model", "sonnet"]}` |
 | **Scalars** | `pre_start`, `claude_isolation` | Project replaces global | Global: `pre_start: "echo hi"`<br/>Project: `pre_start: ["echo", "bye"]`<br/>Result: `"echo && bye"` |
@@ -1173,6 +1174,63 @@ claude_shared_paths:
 - **Rejected (the run aborts):** absolute paths, `..` escapes above `~/.claude`, and any path that collides with Claude machine state (daemon registry, session locks, jobs, tasks, roster, shell snapshots, file history, and similar). Sharing machine-state paths across sandboxes is exactly what `project` mode exists to prevent.
 
 **Merge behavior:** Global and project lists concatenate (both apply).
+
+---
+
+### playbooks
+
+**Purpose:** Give every Harness in the Sandbox the same Skills, declared in config instead of copied into each Harness's own folders.
+
+**Type:** List of strings
+
+**Values:** Each entry is a path to a local folder, a **Playbook**. In the project config a relative path is read against the project folder; in the global config, against `~/.aishell/`. `~` expands to your home folder.
+
+**Layout:** A Playbook holds its Skills one level deep under `skills/`, with no manifest:
+
+```
+my-playbook/
+  skills/
+    review-sql/
+      SKILL.md
+    write-migration/
+      SKILL.md
+```
+
+Each `SKILL.md` must start with YAML frontmatter whose `name` equals its folder name:
+
+```markdown
+---
+name: review-sql
+description: Review SQL changes for missing indexes
+---
+```
+
+Keeping `name` and the folder name equal is the only naming every Harness reads the same way.
+
+**Example:**
+
+```yaml
+playbooks:
+  - ./playbooks/team          # relative to the project folder
+  - ~/my-skills               # a folder in your home
+```
+
+**What the Sandbox gets:** When the Playbooks hold at least one Skill, aishell mounts a container-only folder at `~/.agents/skills` with one read-only mount per Skill inside it. Edits you make to a Skill on the host show up in the Sandbox at once; a new Skill folder shows up on the next start. Claude Code, which does not read `~/.agents/skills`, sees the same Skills through an extra folder passed with `--add-dir`, in both `aishell claude` and the `claude` shell alias. See [HARNESSES.md](HARNESSES.md#playbook-skills) for how each Harness finds them.
+
+**Errors stop the start:**
+- a Playbook folder that does not exist, naming the Playbook;
+- a folder under `skills/` with no `SKILL.md`, naming the Skill;
+- a `SKILL.md` with no `name`, or a `name` that differs from its folder, naming the Skill;
+- a `skills/` folder or `SKILL.md` that cannot be read, naming the Playbook or the Skill.
+
+**Notes:**
+- The container-only `~/.agents/skills` hides the `skills/` folder of a host `~/.agents` (or home) that a `mounts` entry brings in. The rest of a mounted `~/.agents` is unchanged. A `mounts` entry whose container path is `~/.agents/skills` itself is not supported alongside Playbooks: declare that folder as a Playbook instead.
+- If a `mounts` entry covers `~/.agents/skills` (a mount of `~/.agents` or of your whole home) and the host folder has no `skills/` yet, aishell creates the missing folders on the host, owned by you, before the start. Otherwise Docker would create them owned by root, or fail on a read-only mount. If a folder cannot be created, the start stops and names it. This is the only write Playbooks make on the host.
+- Nothing is written to your project or to any Harness's own config folder.
+- With no `playbooks` entries, or none with Skills, aishell starts the Sandbox exactly as before.
+- See [ADR 0014](adr/0014-playbooks-pinned-by-sha-and-delivered-through-agents-skills.md) for why aishell owns `~/.agents/skills`.
+
+**Merge behavior:** Global and project lists concatenate (both apply). With `extends: none`, only the project list applies.
 
 ---
 

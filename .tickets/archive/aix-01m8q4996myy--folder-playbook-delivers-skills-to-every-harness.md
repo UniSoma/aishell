@@ -1,35 +1,36 @@
 ---
 id: aix-01m8q4996myy
 title: Folder Playbook delivers Skills to every Harness
-status: open
+status: closed
 type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:00.308811748Z'
-updated: '2026-11-30T22:47:10.627559501Z'
+updated: '2026-11-30T23:06:50.055397212Z'
+closed: '2026-11-30T23:06:50.055397212Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
 - settled
 acceptance:
 - title: A folder Playbook's Skills appear under ~/.agents/skills in the docker argv as read-only per-Skill mounts
-  done: false
+  done: true
 - title: Claude Code launch argv and shell alias argv both carry --add-dir when the plan has Skills, and stay byte-identical to each other
-  done: false
+  done: true
 - title: With no playbooks key the docker argv is byte-identical to today's
-  done: false
+  done: true
 - title: 'Global and project playbooks lists concatenate; extends: none replaces'
-  done: false
+  done: true
 - title: Host-check commands for checks 1 and 2 are given to the user and their results recorded on the ticket
   done: true
 - title: CONFIGURATION.md and HARNESSES.md document folder Playbooks
-  done: false
+  done: true
 - title: A missing folder stops the start naming the Playbook; missing SKILL.md and missing or mismatched name each stop it naming the Skill
-  done: false
+  done: true
 - title: With Skills and a mounts bind covering ~/.agents/skills whose host folder lacks it, aishell creates the missing folders on the host, owned by the user, before the start; nothing is created with no Skills or when skills/ exists; if a folder cannot be created the start stops naming the path
-  done: false
+  done: true
 - title: The entrypoint creates the Claude --add-dir folder and its .claude/skills symlink to ~/.agents/skills from the env var aishell passes
-  done: false
+  done: true
 ---
 
 ## Parent
@@ -98,3 +99,11 @@ Door sweep (the slice adds refuse rules and a host write; `docs/agents/landing.m
 **2026-11-30T21:22:23.263790747Z**
 
 2026-11-30T21:22Z host check 2 (wip/land/playbooks-host-check-2.sh, run by the user on the host, harness volume aishell-harness-3307a4f294cb): PASS. The stream-json init event listed both aishell-probe-control (plain project .claude/skills) and aishell-probe-addir (reached only through an --add-dir folder whose .claude/skills is a symlink to a tmpfs ~/.agents/skills holding a read-only per-Skill bind mount); the model reply listed both. The symlink design stands; the second-folder fallback is not needed.
+
+**2026-11-30T23:01:55.302443753Z**
+
+Proposed amendment (land, 2026-11-30): the Decision line on harness/launch-argv says it places "--add-dir <dir>"; the code emits one token, "--add-dir=<dir>", because Claude Code declares --add-dir <directories...> (variadic) and a separate value would swallow the user's prompt or subcommand (cold skeptic finding, commander parse of claude 2.1.333). Position and condition are as the Decision states.
+
+**2026-11-30T23:06:50.055397212Z**
+
+Folder Playbooks deliver Skills to every Harness: aishell.playbook/resolve, read-only per-Skill mounts in a tmpfs ~/.agents/skills, Claude --add-dir=<folder> via the registry and entrypoint, user-owned host folders under a covering bind, config merge, docs and CHANGELOG.

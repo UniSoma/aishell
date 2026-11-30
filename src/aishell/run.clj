@@ -14,6 +14,8 @@
             [aishell.docker.volume :as vol]
             [aishell.config :as config]
             [aishell.harness :as harness]
+            [aishell.playbook :as playbook]
+            [aishell.util :as util]
             [aishell.state :as state]
             [aishell.output :as output]
             [aishell.terminal :as terminal]
@@ -43,10 +45,13 @@
 
 (defn- container-command
   "Launch argv for `cmd` inside the container. Harness commands derive their
-   argv from the registry's interpreter; anything else opens a shell."
-  [cmd default-args cli-args skip-perms?]
+   argv from the registry's interpreter; anything else opens a shell.
+   `playbook-dir` is the Claude --add-dir folder, or nil without Playbook
+   Skills."
+  [cmd default-args cli-args skip-perms? playbook-dir]
   (if-let [descriptor (harness-for cmd)]
     (harness/launch-argv descriptor {:skip-permissions? skip-perms?
+                                     :playbook-dir playbook-dir
                                      :default-args default-args
                                      :cli-args cli-args})
     ["/bin/bash"]))
@@ -229,7 +234,13 @@
             skip-perms? (harness/skip-permissions?
                          (System/getenv harness/skip-permissions-env-var))
 
-            container-cmd (container-command cmd defaults-vec harness-args skip-perms?)
+            ;; build-docker-args resolved the plan too and stopped on its
+            ;; errors; this second read only picks the --add-dir folder
+            playbook-dir (playbook/claude-add-dir
+                          (playbook/resolve cfg project-dir (util/get-home)))
+
+            container-cmd (container-command cmd defaults-vec harness-args skip-perms?
+                                             playbook-dir)
             project-name (.getName (java.io.File. project-dir))]
 
         ;; Set the terminal window title, then hand over terminal control (exec)
