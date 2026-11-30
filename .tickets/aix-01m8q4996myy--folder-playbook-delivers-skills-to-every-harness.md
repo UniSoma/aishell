@@ -6,7 +6,7 @@ type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:00.308811748Z'
-updated: '2026-11-30T21:19:36.778678685Z'
+updated: '2026-11-30T21:22:23.263790747Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
@@ -53,3 +53,7 @@ See ADR 0014 and the skill-discovery research document on the epic.
 **2026-11-30T21:19:36.778678685Z**
 
 2026-11-30T21:19Z host check 1 (wip/land/playbooks-host-check-1.sh, run by the user on the host). Host-side results: host ~/.agents bind with skills/ present plus tmpfs or anonymous ~/.agents/skills and per-Skill mounts: host unchanged (cases A, C, F, F read-only). Host ~/.agents WITHOUT skills/: Docker creates an empty skills/ in the host folder (cases B tmpfs, D anon). Host ~/.agents read-only WITHOUT skills/: docker run fails, "make mountpoint .../.agents/skills: read-only file system" (case E). Control G (no inner mount) leaves skills/probe-a and skills/probe-b on the host, so the check detects residue. The in-container lines showed Permission denied on /home/developer (script runs --user without the entrypoint), which does not affect the host-side reading. Verdict: the no-residue claim holds only when host ~/.agents already has skills/.
+
+**2026-11-30T21:22:23.263790747Z**
+
+2026-11-30T21:22Z host check 2 (wip/land/playbooks-host-check-2.sh, run by the user on the host, harness volume aishell-harness-3307a4f294cb): PASS. The stream-json init event listed both aishell-probe-control (plain project .claude/skills) and aishell-probe-addir (reached only through an --add-dir folder whose .claude/skills is a symlink to a tmpfs ~/.agents/skills holding a read-only per-Skill bind mount); the model reply listed both. The symlink design stands; the second-folder fallback is not needed.
