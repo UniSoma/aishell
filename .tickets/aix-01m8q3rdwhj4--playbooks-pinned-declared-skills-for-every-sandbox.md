@@ -6,7 +6,7 @@ type: epic
 priority: 2
 mode: afk
 created: '2026-11-30T20:53:48.049339715Z'
-updated: '2026-11-30T20:53:48.734734258Z'
+updated: '2026-11-30T22:16:19.475597263Z'
 tags:
 - ready-for-agent
 ---
@@ -49,7 +49,7 @@ See ADR 0014 for why pins are shas only and why aishell owns `~/.agents/skills`.
 24. As a Claude Code user, I want Playbook Skills visible in Claude Code, so that Playbooks work for the Harness that doesn't read `~/.agents/skills`.
 25. As an OpenCode, Codex, Gemini, Copilot, pi or omp user, I want Playbook Skills visible through `~/.agents/skills`, so that every Harness sees the same Skills.
 26. As a user, I want every enabled Harness to see every selected Skill, so that switching Harness doesn't change what the agent can do.
-27. As a user, I want Playbooks never to write into my host Harness config folders or my project, so that using Playbooks leaves no residue on my machine.
+27. As a user, I want Playbooks never to write into my host Harness config folders or my project, and to add nothing to a host bind that covers `~/.agents` beyond the empty `~/.agents/skills` folders Docker would otherwise create, now owned by me, so that using Playbooks leaves no root-owned residue on my machine and a read-only mount still starts.
 28. As a user with no Playbooks, I want aishell to behave exactly as it does today, so that the feature costs me nothing until I use it.
 29. As a user who mounts host `~/.agents` through `mounts`, I want a warning when Playbooks hide my host `~/.agents/skills` and none of my Playbooks is that folder, so that I know to declare it.
 30. As a user who keeps personal Skills in `~/.agents/skills`, I want to declare `~/.agents` as a global folder Playbook, so that my personal Skills come back through the same path as every other Playbook.
@@ -90,7 +90,7 @@ See ADR 0014 for why pins are shas only and why aishell owns `~/.agents/skills`.
 - **Entry forms**: string `url#sha` (git) or a path with no `#` (folder); map `{source, ref, skills, writable, name}`. scp-style git URLs (`git@host:path`) are supported, which is why `#` and not `:` separates the pin.
 - **Dedupe**: exact duplicates (same source and same pin or path) merge; their `skills:` filters union, where no filter means all; writable wins over read-only.
 - **Cache**: `~/.aishell/cache/playbooks/<url-hash>/<sha>/`, one immutable checkout per pin, populated only on the host.
-- **Delivery (docker run)**: when the plan has any Skills, `build-docker-args` adds a container-only, Sandbox-user-writable folder at `~/.agents/skills` (hiding any host-mounted `~/.agents/skills`; nothing else of a host `~/.agents` mount is affected), one mount per selected Skill inside it (read-only unless writable), the Claude `--add-dir` folder whose `.claude/skills` is a symlink to `~/.agents/skills` (fallback if the host check fails: a second container-only folder with the same per-Skill mounts), the writable `skills/` mounts at `/aishell/playbooks/<name>/skills/`, and the `AISHELL_PLAYBOOKS_WRITABLE` env var. With no Playbooks the argv is byte-identical to today's.
+- **Delivery (docker run)**: when the plan has any Skills, `build-docker-args` adds a container-only, Sandbox-user-writable folder at `~/.agents/skills` (hiding any host-mounted `~/.agents/skills`; nothing else of a host `~/.agents` mount is affected), one mount per selected Skill inside it (read-only unless writable), the writable `skills/` mounts at `/aishell/playbooks/<name>/skills/`, the `AISHELL_PLAYBOOKS_WRITABLE` env var, and an env var naming the Claude `--add-dir` folder, which the entrypoint creates with its `.claude/skills` symlink to `~/.agents/skills`. When a `mounts` entry binds a host folder that covers `~/.agents/skills` but lacks it, aishell first creates the missing folders on the host, owned by the user (ADR 0014). With no Playbooks the argv is byte-identical to today's.
 - **Claude launch argv**: Claude Code's launch argv gains `--add-dir <folder>` when the plan has Skills, in both the container launch path and the shell alias, which stay byte-identical to each other. The plan's presence must reach the argv builder for both paths.
 - **Start sequence**: resolve → refuse on errors → fetch missing pins (refuse on failure) → re-resolve → print warnings → build docker args → record last use. `aishell attach` and `aishell vscode` joining a running Sandbox inherit its mounts; `aishell vscode` starting a Sandbox runs the same sequence.
 - **Errors (refuse start)**: invalid entry or pin, missing folder, unfetchable pin, Skill folder without `SKILL.md`, `SKILL.md` with missing or mismatched `name`, filter naming a missing Skill, two Playbooks with the same name, two Playbooks providing the same Skill name.

@@ -22,7 +22,11 @@ project tree leaves the same residue in the repository.
 `~/.agents/skills` is read by OpenCode, Codex, Gemini, Copilot, pi and omp,
 and aishell does not mount `~/.agents` itself. Several users do mount their
 host `~/.agents` through `mounts`, and keep personal Skills in
-`~/.agents/skills`.
+`~/.agents/skills`. In such a mount, the mountpoint of the aishell-owned
+folder lies inside the host source. When `~/.agents/skills` is missing there,
+Docker creates it, and `~/.agents` too when the bind covers a higher folder
+such as the whole home, owned by root under rootful Linux Docker; on a
+read-only bind, Docker cannot create it and the start fails.
 
 ## Considered options
 
@@ -46,6 +50,12 @@ host `~/.agents` through `mounts`, and keep personal Skills in
   their host `~/.agents/skills` in the Sandbox unless they declare that folder
   as a Playbook. aishell warns when this happens. A writable folder Playbook
   keeps editing those Skills from inside the Sandbox possible.
+- When the plan has Skills and a `mounts` entry binds a host folder that
+  covers `~/.agents/skills` but lacks it, aishell creates the missing folders
+  there before the start, owned by the user. This is the one write Playbooks
+  make on the host. It replaces the root-owned folders Docker would make, and
+  it lets a read-only bind start. aishell leaves the folders in place
+  afterwards.
 - Because the owned folder is built at start, a Skill created during a session
   is visible only after a link is made by hand (`ln -s`) or after the next
   start. A linked Skill skips validation until that next start, which can

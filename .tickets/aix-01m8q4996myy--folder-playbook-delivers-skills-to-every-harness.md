@@ -6,7 +6,7 @@ type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:00.308811748Z'
-updated: '2026-11-30T21:22:23.263790747Z'
+updated: '2026-11-30T22:16:31.541592281Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
@@ -17,13 +17,19 @@ acceptance:
   done: false
 - title: With no playbooks key the docker argv is byte-identical to today's
   done: false
-- title: Missing folder, missing SKILL.md and missing or mismatched name each stop the start naming the Skill
-  done: false
 - title: 'Global and project playbooks lists concatenate; extends: none replaces'
   done: false
 - title: Host-check commands for checks 1 and 2 are given to the user and their results recorded on the ticket
-  done: false
+  done: true
 - title: CONFIGURATION.md and HARNESSES.md document folder Playbooks
+  done: false
+- title: A missing folder stops the start naming the Playbook; missing SKILL.md and missing or mismatched name each stop it naming the Skill
+  done: false
+- title: With Skills and a mounts bind covering ~/.agents/skills whose host folder lacks it, aishell creates the missing folders on the host, owned by the user, before the start; nothing is created with no Skills or when skills/ exists; if a folder cannot be created the start stops naming the path
+  done: false
+- title: The entrypoint creates the Claude --add-dir folder and its .claude/skills symlink to ~/.agents/skills from the env var aishell passes
+  done: false
+- title: The user reruns host check 1 cases B, D and E against the built feature and the result is recorded on the ticket
   done: false
 ---
 
@@ -47,6 +53,15 @@ A user lists a local folder in `playbooks:` (project or global config) and, on t
 Host-only checks (no Docker in the agent sandbox; hand the user exact commands): (1) per-Skill mounts inside the container-only `~/.agents/skills` leave no empty folders in a host-mounted `~/.agents`; (2) Claude Code loads Skills through an `--add-dir` folder whose `.claude/skills` is a symlink. If (2) fails, fall back to a second container-only folder carrying the same per-Skill mounts.
 
 See ADR 0014 and the skill-discovery research document on the epic.
+
+### Decisions
+
+- When the plan has Skills and a `mounts` entry binds a host folder that covers `~/.agents/skills` but lacks it, aishell creates the missing folders on the host, owned by the user, before the start. Evidence: the host check 1 note below ("2. (a)", user, 2026-11-30T21:27Z).
+- This covers any `mounts` entry whose bind covers `~/.agents/skills`, such as a bind of the whole home, not only an exact `~/.agents` target ("1. (b) 2. (b) 3. (b)", user, 2026-11-30T22:13Z).
+- The entrypoint creates the container-only Claude `--add-dir` folder and its `.claude/skills` symlink to `~/.agents/skills`, from an env var aishell passes. The entrypoint change triggers a one-time Foundation rebuild on upgrade, which is accepted. Rejected: a host-written symlink folder under `~/.aishell` (on native Windows, creating a symlink needs Developer Mode or admin, and Docker Desktop's translation is unverified); a second container-only folder with the same per-Skill mounts (host check 2 passed, so it is not needed) ("1. (b) 2. (b) 3. (b)", user, 2026-11-30T22:13Z).
+- The host folders are created only when the plan has Skills; with no Skills nothing changes (story 28). A read-only bind is handled too, since `:ro` only limits the container. If a folder cannot be created, the start stops naming the path ("go ahead", user, 2026-11-30T22:15Z).
+- Host checks gate the land by running first: checks 1 and 2 are recorded as notes below, and check 2 passed ("go ahead", user, 2026-11-30T22:15Z).
+- This ticket's host check is a rerun of host check 1 cases B, D and E (`wip/land/playbooks-host-check-1.sh`) against the built feature ("go ahead", user, 2026-11-30T22:15Z).
 
 ## Notes
 
