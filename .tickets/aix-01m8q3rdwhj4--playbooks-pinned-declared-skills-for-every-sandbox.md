@@ -6,9 +6,14 @@ type: epic
 priority: 2
 mode: afk
 created: '2026-11-30T20:53:48.049339715Z'
-updated: '2026-11-30T22:16:19.475597263Z'
+updated: '2026-11-30T22:43:48.613245464Z'
 tags:
 - ready-for-agent
+acceptance:
+- title: The user reruns host check 1 cases B, D and E (wip/land/playbooks-host-check-1.sh) against the built feature and the result is recorded on the epic
+  done: false
+- title: The user runs host check 3 (wip/land/playbooks-host-check-3.sh) and the result is recorded on the epic
+  done: false
 ---
 
 ## Problem Statement
@@ -110,7 +115,7 @@ See ADR 0014 for why pins are shas only and why aishell owns `~/.agents/skills`.
   - Config: `playbooks` is a known key; global and project lists concatenate; `extends: none` replaces (prior art: config tests).
   - `check`: the Playbooks section for a plan with cached, uncached and erroring Playbooks (prior art: check tests).
   - CLI: `playbooks pin` and `playbooks prune` dispatch; prune's confirmation with stubbed input (prior art: CLI tests and `volumes prune`).
-- **Host-only checks** (no Docker in the agent sandbox; run on a host, commands to be given on the ticket that does delivery):
+- **Host-only checks** (no Docker in the agent sandbox; the user runs them on a host at the epic's close, per its acceptance criteria; checks 1 and 2 already ran during refinement):
   1. Per-Skill mounts inside the container-only `~/.agents/skills` leave no empty folders in a host-mounted `~/.agents`.
   2. Claude Code loads Skills through an `--add-dir` folder whose `.claude/skills` is a symlink.
   3. OpenCode follows symlinked Skill folders (if not, OpenCode sees linked Skills only after the next start; documented, not fixed).

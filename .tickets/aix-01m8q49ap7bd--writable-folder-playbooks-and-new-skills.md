@@ -6,7 +6,7 @@ type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:01.822572628Z'
-updated: '2026-11-30T21:03:02.462802194Z'
+updated: '2026-11-30T22:43:48.359609804Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
@@ -18,8 +18,6 @@ acceptance:
 - title: ~/.agents/skills is writable by the Sandbox user so ln -s works
   done: false
 - title: Writable wins over read-only when duplicates collapse
-  done: false
-- title: Host-check command for check 3 is given to the user and its result recorded on the ticket
   done: false
 - title: CONFIGURATION.md documents writable Playbooks, the env var, the ln -s bridge and the ~/.agents migration
   done: false
@@ -43,4 +41,6 @@ A user marks a folder Playbook writable so agents can edit its **Skills** and cr
 - When duplicates collapse, writable wins over read-only.
 - Docs: writable Playbooks, the env var, the `ln -s` bridge, migrating host `~/.agents` to a global Playbook.
 
-Host-only check (hand the user exact commands): (3) OpenCode follows symlinked Skill folders. If not, document that OpenCode sees linked Skills only after the next start.
+### Decisions
+
+- Host check 3 (`wip/land/playbooks-host-check-3.sh`: OpenCode follows a symlinked Skill folder; needs a harness volume with OpenCode) moved to the epic's close, so this ticket lands without a host check. If it fails, OpenCode sees linked Skills only after the next start; that is documented, not fixed ("agree with (a)", user, 2026-11-30T22:43Z).

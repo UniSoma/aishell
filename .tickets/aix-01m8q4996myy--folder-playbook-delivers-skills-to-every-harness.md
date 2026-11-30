@@ -6,7 +6,7 @@ type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:00.308811748Z'
-updated: '2026-11-30T22:16:31.541592281Z'
+updated: '2026-11-30T22:43:48.114639057Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
@@ -29,8 +29,6 @@ acceptance:
   done: false
 - title: The entrypoint creates the Claude --add-dir folder and its .claude/skills symlink to ~/.agents/skills from the env var aishell passes
   done: false
-- title: The user reruns host check 1 cases B, D and E against the built feature and the result is recorded on the ticket
-  done: false
 ---
 
 ## Parent
@@ -50,8 +48,6 @@ A user lists a local folder in `playbooks:` (project or global config) and, on t
 - Nothing is written to host Harness config folders or the project.
 - Docs: CONFIGURATION.md Playbooks section (folder entries, layout, naming rule); HARNESSES.md note on how each Harness sees Playbook Skills.
 
-Host-only checks (no Docker in the agent sandbox; hand the user exact commands): (1) per-Skill mounts inside the container-only `~/.agents/skills` leave no empty folders in a host-mounted `~/.agents`; (2) Claude Code loads Skills through an `--add-dir` folder whose `.claude/skills` is a symlink. If (2) fails, fall back to a second container-only folder carrying the same per-Skill mounts.
-
 See ADR 0014 and the skill-discovery research document on the epic.
 
 ### Decisions
@@ -61,7 +57,7 @@ See ADR 0014 and the skill-discovery research document on the epic.
 - The entrypoint creates the container-only Claude `--add-dir` folder and its `.claude/skills` symlink to `~/.agents/skills`, from an env var aishell passes. The entrypoint change triggers a one-time Foundation rebuild on upgrade, which is accepted. Rejected: a host-written symlink folder under `~/.aishell` (on native Windows, creating a symlink needs Developer Mode or admin, and Docker Desktop's translation is unverified); a second container-only folder with the same per-Skill mounts (host check 2 passed, so it is not needed) ("1. (b) 2. (b) 3. (b)", user, 2026-11-30T22:13Z).
 - The host folders are created only when the plan has Skills; with no Skills nothing changes (story 28). A read-only bind is handled too, since `:ro` only limits the container. If a folder cannot be created, the start stops naming the path ("go ahead", user, 2026-11-30T22:15Z).
 - Host checks gate the land by running first: checks 1 and 2 are recorded as notes below, and check 2 passed ("go ahead", user, 2026-11-30T22:15Z).
-- This ticket's host check is a rerun of host check 1 cases B, D and E (`wip/land/playbooks-host-check-1.sh`) against the built feature ("go ahead", user, 2026-11-30T22:15Z).
+- The rerun of host check 1 cases B, D and E (`wip/land/playbooks-host-check-1.sh`) against the built feature moved to the epic's close, so this ticket lands without a host check ("agree with (a)", user, 2026-11-30T22:43Z).
 
 ## Notes
 
