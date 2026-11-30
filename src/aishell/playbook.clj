@@ -1,12 +1,16 @@
 (ns aishell.playbook
-  "Playbooks: folders of Skills a config declares under `playbooks`.
+  "Playbooks a config declares under `playbooks`: git repositories held at a
+   Playbook pin, or local folders, each holding Skills under skills/.
 
    `resolve` turns a merged config into a delivery plan: the Skills to mount,
-   the layout errors that stop the start, and the host folders aishell creates
-   first so Docker does not create them as root (ADR 0014). It reads the
-   filesystem and writes nothing."
+   the layout errors that stop the start, the host folders aishell creates
+   first so Docker does not create them as root (ADR 0014), and the git pins
+   the cache lacks. It reads the filesystem and writes nothing. `fetch!` runs
+   git on the host to fill the pin cache, and `prepare!` resolves, fetches and
+   resolves again; those two are the only public functions here that write."
   (:refer-clojure :exclude [resolve])
   (:require [babashka.fs :as fs]
+            [babashka.process :as p]
             [clj-yaml.core :as yaml]
             [clojure.string :as str]
             [aishell.util :as util]))
@@ -22,8 +26,8 @@
   (str (util/container-home home) "/.agents/skills"))
 
 (defn folder-entry?
-  "True for a string entry with no #, which names a folder. `resolve` does
-   not deliver other entries yet; git Playbooks (url#sha) are aix-01m8q499wkem."
+  "True for a string entry with no #, which names a folder. A string entry
+   with a # is a git Playbook, url#sha."
   [entry]
   (and (string? entry) (not (str/includes? entry "#"))))
 
@@ -88,29 +92,92 @@
           :else
           {:skill {:playbook entry :name folder :host-path (str dir)}})))))
 
+(defn- playbook-skills
+  "Skills and errors of Playbook `entry` found at folder `path`. Skill
+   folders are the directories directly under skills/, by name; dot-folders
+   are skipped."
+  [entry path]
+  (let [skills-dir (fs/path path "skills")
+        dirs (when (fs/directory? skills-dir)
+               (try
+                 (->> (fs/list-dir skills-dir)
+                      (filter fs/directory?)
+                      (remove #(str/starts-with? (str (fs/file-name %)) "."))
+                      (sort-by #(str (fs/file-name %)))
+                      vec)
+                 (catch Exception e e)))]
+    (if (instance? Exception dirs)
+      {:skills []
+       :errors [(str "Playbook " entry ": cannot read " skills-dir ": "
+                     (.getMessage ^Exception dirs))]}
+      (let [results (map #(check-skill entry (fs/path path "skills" (str (fs/file-name %)))) dirs)]
+        {:skills (vec (keep :skill results))
+         :errors (vec (keep :error results))}))))
+
 (defn- folder-playbook
-  "Skills and errors of one folder Playbook. Skill folders are the
-   directories directly under skills/, by name; dot-folders are skipped."
+  "Skills and errors of one folder Playbook."
   [entry project-dir]
   (let [path (entry-path entry project-dir)]
     (if-not (fs/directory? path)
       {:skills [] :errors [(str "Playbook " entry " not found: " path)]}
-      (let [skills-dir (fs/path path "skills")
-            dirs (when (fs/directory? skills-dir)
-                   (try
-                     (->> (fs/list-dir skills-dir)
-                          (filter fs/directory?)
-                          (remove #(str/starts-with? (str (fs/file-name %)) "."))
-                          (sort-by #(str (fs/file-name %)))
-                          vec)
-                     (catch Exception e e)))]
-        (if (instance? Exception dirs)
-          {:skills []
-           :errors [(str "Playbook " entry ": cannot read " skills-dir ": "
-                         (.getMessage ^Exception dirs))]}
-          (let [results (map #(check-skill entry (fs/path path "skills" (str (fs/file-name %)))) dirs)]
-            {:skills (vec (keep :skill results))
-             :errors (vec (keep :error results))}))))))
+      (playbook-skills entry path))))
+
+(defn cache-root
+  "Host folder holding one checkout per Playbook pin, as
+   <url-hash>/<sha>/."
+  [home]
+  (str (fs/path home ".aishell" "cache" "playbooks")))
+
+(defn- url-hash
+  "First 16 hex characters of the SHA-256 of `url` as written."
+  [url]
+  (let [md (java.security.MessageDigest/getInstance "SHA-256")
+        bytes (.digest md (.getBytes ^String url "UTF-8"))]
+    (subs (apply str (map #(format "%02x" (bit-and % 0xff)) bytes)) 0 16)))
+
+(defn- git-pin
+  "Either {:url :sha} for git entry url#sha, the pin lowercased, or {:error
+   msg} when the URL is empty or the pin is not a full 40-hex commit sha."
+  [entry]
+  (let [i (str/last-index-of entry "#")
+        url (subs entry 0 i)
+        pin (subs entry (inc i))]
+    (cond
+      (str/blank? url)
+      {:error (str "Playbook " entry ": no URL before #;"
+                   " a git Playbook is <url>#<full commit sha>")}
+
+      (not (re-matches #"[0-9a-fA-F]{40}" pin))
+      {:error (str "Playbook " entry ": pin \"" pin "\" is not a full commit sha;"
+                   " a git Playbook is held at the full 40-character commit sha")}
+
+      :else
+      {:url url :sha (str/lower-case pin)})))
+
+(defn- contained-skills
+  "Keep the Skills of git Playbook `entry` whose folder, symlinks followed,
+   lies inside its checkout `dir`; each other Skill becomes an error, so a
+   committed symlink cannot mount a host folder."
+  [entry dir {:keys [skills errors]}]
+  (let [root (str (fs/real-path dir) "/")
+        inside? #(str/starts-with? (str (fs/real-path (:host-path %))) root)]
+    {:skills (filterv inside? skills)
+     :errors (into (vec errors)
+                   (for [skill skills :when (not (inside? skill))]
+                     (str "Playbook " entry ": Skill " (:name skill)
+                          " leads outside the pinned checkout")))}))
+
+(defn- git-playbook
+  "Skills and errors of one git Playbook from its cached checkout, or the pin
+   to fetch under :fetch when the cache lacks it."
+  [entry home]
+  (let [{:keys [url sha error]} (git-pin entry)]
+    (if error
+      {:skills [] :errors [error]}
+      (let [dir (str (fs/path (cache-root home) (url-hash url) sha))]
+        (if (fs/directory? dir)
+          (contained-skills entry dir (playbook-skills entry dir))
+          {:skills [] :errors [] :fetch [{:playbook entry :url url :sha sha :dir dir}]})))))
 
 (defn- clean-container-path
   "A container path in the form Docker compares it: . and empty segments
@@ -159,15 +226,159 @@
      :errors     messages naming the Playbook, and the Skill when one is at
                  fault; any one stops the start
      :host-dirs  host folders to create before the start, owned by the user
+     :fetch      [{:playbook entry :url url :sha pin :dir cache-dir}], the
+                 git pins the cache lacks, each once, for `fetch!`
 
-   With no Skills, :host-dirs is empty."
+   With no Skills, :host-dirs is empty. It reads the cache, never the
+   network."
   [config project-dir home]
-  (let [results (map #(folder-playbook % project-dir)
-                     (filter folder-entry? (:playbooks config)))
+  (let [results (map #(if (folder-entry? %)
+                        (folder-playbook % project-dir)
+                        (git-playbook % home))
+                     (filter string? (:playbooks config)))
         skills (vec (mapcat :skills results))]
     {:skills skills
      :errors (vec (mapcat :errors results))
-     :host-dirs (if (seq skills) (host-dirs (:mounts config) home) [])}))
+     :host-dirs (if (seq skills) (host-dirs (:mounts config) home) [])
+     :fetch (->> (mapcat :fetch results)
+                 (reduce (fn [acc pin] (if (some #(= (:dir pin) (:dir %)) acc) acc (conj acc pin))) []))}))
+
+(defn- host-env
+  "The environment aishell was started with."
+  []
+  (into {} (System/getenv)))
+
+(def ^:private git-location-vars
+  "Variables that point git at a repository, index or config other than the
+   folder it runs in (`git rev-parse --local-env-vars`, plus GIT_NAMESPACE and
+   GIT_INTERNAL_SUPER_PREFIX). Credential and ssh variables are not among them."
+  #{"GIT_DIR" "GIT_WORK_TREE" "GIT_INDEX_FILE" "GIT_OBJECT_DIRECTORY"
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES" "GIT_COMMON_DIR" "GIT_NAMESPACE"
+    "GIT_PREFIX" "GIT_CONFIG" "GIT_CONFIG_PARAMETERS" "GIT_CONFIG_COUNT"
+    "GIT_GRAFT_FILE" "GIT_IMPLICIT_WORK_TREE" "GIT_INTERNAL_SUPER_PREFIX"
+    "GIT_NO_REPLACE_OBJECTS" "GIT_REPLACE_REF_BASE" "GIT_SHALLOW_FILE"})
+
+(defn- git-env
+  "The host environment without `git-location-vars`, so git works on the
+   folder aishell chose."
+  []
+  (into {} (remove (comp git-location-vars key)) (host-env)))
+
+(defn- shell-git
+  "Run git with `args` in `dir`, capturing its output. Returns the process
+   result whatever the exit code."
+  [dir args]
+  (try
+    (apply p/shell {:dir (str dir) :env (git-env) :out :string :err :string :continue true}
+           "git" args)
+    (catch java.io.IOException e
+      {:exit 127 :out "" :err (str "cannot run git: " (.getMessage e))})))
+
+(defn- git!
+  "Run git with `args` in `dir`. Returns nil on success, else git's error
+   text, or the exit code when git printed nothing."
+  [dir & args]
+  (let [{:keys [exit err]} (shell-git dir args)]
+    (when-not (zero? exit)
+      (let [err (str/trim (str err))]
+        (if (str/blank? err) (str "git " (first args) " exited " exit) err)))))
+
+(defn- run-steps
+  "Run each git argv in `steps` in `dir`, stopping at the first failure.
+   Returns nil, or that failure's error."
+  [dir steps]
+  (some #(apply git! dir %) steps))
+
+(defn- fetch-direct
+  "Fetch commit `sha` alone from `url` into empty folder `dir` and check
+   it out. Returns nil, or git's error."
+  [dir url sha]
+  (run-steps dir [["init" "-q"]
+                  ["fetch" "-q" "--depth" "1" "--" url sha]
+                  ["checkout" "-q" "--detach" "FETCH_HEAD"]]))
+
+(defn- fetch-clone
+  "Clone all of `url` into empty folder `dir` and check out `sha`.
+   Returns nil, or git's error."
+  [dir url sha]
+  (run-steps dir [["clone" "-q" "--no-checkout" "--" url "."]
+                  ["checkout" "-q" "--detach" sha]]))
+
+(defn- head-sha
+  "The commit checked out in `dir`, or nil."
+  [dir]
+  (let [{:keys [exit out]} (shell-git dir ["rev-parse" "HEAD"])]
+    (when (zero? exit) (str/trim out))))
+
+(defn- empty-dir!
+  "Delete everything inside `dir`, keeping `dir`."
+  [dir]
+  (doseq [f (fs/list-dir dir)] (fs/delete-tree f)))
+
+(defn- place!
+  "Rename verified checkout `tmp` to `dir`. Another start that placed the
+   same pin first wins; its copy is kept. Returns nil, or an error."
+  [tmp dir]
+  (try
+    ;; Files/move, unlike fs/move, never moves tmp into an existing dir
+    (java.nio.file.Files/move (fs/path tmp) (fs/path dir) (make-array java.nio.file.CopyOption 0))
+    nil
+    (catch Exception e
+      (when-not (fs/directory? dir)
+        (str "cannot place the checkout at " dir ": " (.getMessage e))))))
+
+(defn- fetch-one
+  "Fill the cache folder of one pin. Returns nil, or {:playbook :error}."
+  [{:keys [playbook url sha dir]}]
+  (let [fail (fn [msg] {:playbook playbook
+                        :error (str "Playbook " playbook ": cannot fetch pin " sha ": " msg)})
+        tmp (try
+              (fs/create-dirs (fs/parent dir))
+              (str (fs/create-temp-dir {:dir (fs/parent dir) :prefix ".tmp-"}))
+              (catch Exception e e))]
+    (if (instance? Exception tmp)
+      (fail (str "cannot create a folder in " (fs/parent dir) ": " (.getMessage ^Exception tmp)))
+      (try
+        (let [failure (when (fetch-direct tmp url sha)
+                        (empty-dir! tmp)
+                        (fetch-clone tmp url sha))
+              failure (or failure
+                          (let [head (head-sha tmp)]
+                            (when (not= head sha)
+                              (str "checked out " (or head "no commit") ", expected " sha))))]
+          (if failure
+            (fail failure)
+            (do (fs/delete-tree (fs/path tmp ".git"))
+                (some-> (place! tmp dir) fail))))
+        (finally
+          (when (fs/exists? tmp) (fs/delete-tree tmp)))))))
+
+(defn fetch!
+  "Fill the cache for each pin of a plan's :fetch, on the host, with the
+   user's git and credentials. Each pin tries a direct fetch of its sha, then
+   a full clone; the checkout must be at the pin, and appears under its cache
+   folder only then, without .git. Calls `on-fetch` with each pin before
+   fetching it. Stops at the first failure and returns it as {:playbook
+   entry :error msg}, naming the Playbook and git's error; returns nil when
+   every pin is cached."
+  ([pins] (fetch! pins nil))
+  ([pins on-fetch]
+   (some (fn [pin]
+           (when on-fetch (on-fetch pin))
+           (fetch-one pin))
+         pins)))
+
+(defn prepare!
+  "The delivery plan after fetching: `resolve`, then, when it has no errors,
+   `fetch!` the pins it lacks (calling `on-fetch` with each) and `resolve`
+   again. A failed fetch comes back as the plan's only error."
+  [config project-dir home on-fetch]
+  (let [plan (resolve config project-dir home)]
+    (if (or (seq (:errors plan)) (empty? (:fetch plan)))
+      plan
+      (if-let [{:keys [error]} (fetch! (:fetch plan) on-fetch)]
+        (assoc plan :errors [error])
+        (resolve config project-dir home)))))
 
 (defn claude-add-dir
   "The folder Claude Code gets with --add-dir for `plan`, or nil when the

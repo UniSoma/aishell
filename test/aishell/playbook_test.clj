@@ -2,6 +2,7 @@
   (:require [clojure.test :refer [deftest is testing]]
             [babashka.fs :as fs]
             [clojure.string :as str]
+            [babashka.process :as p]
             [aishell.playbook :as playbook]
             [aishell.util :as util]))
 
@@ -180,3 +181,198 @@
       (doseq [dest [(str home "/./.agents") (str home "//.agents") (str home "/.agents/")]]
         (is (= [(str (fs/path agents "skills"))] (host-dirs-for home project [(str agents ":" dest)])) dest))
       (finally (fs/delete-tree home) (fs/delete-tree project)))))
+
+
+(defn- git!
+  "Run git with `args` in `dir` as a fixed test identity. Returns its
+   trimmed stdout; throws on a non-zero exit."
+  [dir & args]
+  (let [{:keys [exit out err]} (apply p/shell {:dir (str dir) :out :string :err :string :continue true}
+                                      "git" "-c" "user.email=t@t" "-c" "user.name=t" args)]
+    (when-not (zero? exit) (throw (ex-info (str "git failed: " err) {})))
+    (str/trim out)))
+
+(defn- git-repo!
+  "A git repo under `parent` whose one commit holds a Playbook with Skills
+   `names`. Returns {:dir :url :sha}."
+  [parent & names]
+  (let [dir (str (fs/path parent "src-repo"))]
+    (fs/create-dirs dir)
+    (git! dir "init" "-q")
+    (doseq [n names] (write-skill! dir n (skill-md n)))
+    (spit (str (fs/path dir "README.md")) "a playbook")
+    (git! dir "add" "-A")
+    (git! dir "commit" "-q" "-m" "one")
+    {:dir dir :url (str "file://" dir) :sha (git! dir "rev-parse" "HEAD")}))
+
+(def ^:private sha40 "0123456789abcdef0123456789abcdef01234567")
+
+(deftest a-git-entry-without-a-url-or-a-full-sha-pin-is-an-error-naming-the-playbook
+  (let [home (temp-dir) project (temp-dir)]
+    (try
+      (doseq [entry ["https://example.com/pb.git#v1.0"
+                     "https://example.com/pb.git#main"
+                     "https://example.com/pb.git#0123456"
+                     "https://example.com/pb.git#"
+                     (str "https://example.com/pb.git#" sha40 "00")
+                     (str "#" sha40)]]
+        (let [{:keys [errors skills fetch]} (resolve-in {:playbooks [entry]} home project)]
+          (is (empty? skills) entry)
+          (is (empty? fetch) entry)
+          (is (= 1 (count errors)) entry)
+          (is (str/includes? (first errors) (str "Playbook " entry)) entry)))
+      (doseq [entry ["https://example.com/pb.git#v1.0" "https://example.com/pb.git#"]]
+        (is (str/includes? (first (:errors (resolve-in {:playbooks [entry]} home project)))
+                           "full commit sha")))
+      (finally (fs/delete-tree home) (fs/delete-tree project)))))
+
+(deftest an-uncached-git-pin-is-listed-for-fetching
+  (let [home (temp-dir) project (temp-dir)
+        upper (str/upper-case sha40)]
+    (try
+      (doseq [[entry url] [[(str "https://example.com/team/pb.git#" sha40) "https://example.com/team/pb.git"]
+                           [(str "git@example.com:team/pb.git#" upper) "git@example.com:team/pb.git"]]]
+        (let [{:keys [errors skills fetch]} (resolve-in {:playbooks [entry]} home project)
+              [{:keys [playbook dir] :as pin}] fetch]
+          (is (= [] errors))
+          (is (= [] skills))
+          (is (= 1 (count fetch)))
+          (is (= entry playbook))
+          (is (= url (:url pin)))
+          (is (= sha40 (:sha pin)) "the pin is lowercased")
+          (is (str/starts-with? dir (str (playbook/cache-root home) "/")))
+          (is (str/ends-with? dir (str "/" sha40)))))
+      (testing "the same pin listed twice, in either case, is fetched once"
+        (let [entry (str "https://example.com/pb.git#" sha40)]
+          (is (= 1 (count (:fetch (resolve-in {:playbooks [entry entry]} home project)))))
+          (is (= 1 (count (:fetch (resolve-in {:playbooks [entry (str "https://example.com/pb.git#" upper)]}
+                                              home project)))))))
+      (finally (fs/delete-tree home) (fs/delete-tree project)))))
+
+(deftest a-fetched-pin-delivers-its-skills-and-is-reused-without-network
+  (let [home (temp-dir) project (temp-dir) repos (temp-dir)]
+    (try
+      (let [{:keys [dir url sha]} (git-repo! repos "alpha" "beta")
+            entry (str url "#" sha)
+            plan (resolve-in {:playbooks [entry]} home project)
+            fetched (atom [])]
+        (is (nil? (playbook/fetch! (:fetch plan) #(swap! fetched conj (:playbook %)))))
+        (is (= [entry] @fetched))
+        (let [pin-dir (:dir (first (:fetch plan)))
+              again (resolve-in {:playbooks [entry]} home project)]
+          (testing "the second plan reads the Skills from the cache"
+            (is (= [] (:errors again)))
+            (is (= [] (:fetch again)))
+            (is (= [{:playbook entry :name "alpha" :host-path (str (fs/path pin-dir "skills" "alpha"))}
+                    {:playbook entry :name "beta" :host-path (str (fs/path pin-dir "skills" "beta"))}]
+                   (:skills again))))
+          (testing "the cache holds the tree without .git or temp folders"
+            (is (fs/regular-file? (fs/path pin-dir "README.md")))
+            (is (not (fs/exists? (fs/path pin-dir ".git"))))
+            (is (= [pin-dir] (mapv str (fs/list-dir (fs/parent pin-dir))))))
+          (testing "a fetch that finds the pin already placed keeps the cached copy and drops its own"
+            (is (nil? (playbook/fetch! (:fetch plan))))
+            (is (= ["README.md" "skills"] (sort (map #(str (fs/file-name %)) (fs/list-dir pin-dir)))))
+            (is (= [pin-dir] (mapv str (fs/list-dir (fs/parent pin-dir))))))
+          (testing "with the source gone the cached pin still resolves"
+            (fs/delete-tree dir)
+            (is (= ["alpha" "beta"] (mapv :name (:skills (resolve-in {:playbooks [entry]} home project))))))))
+      (finally (fs/delete-tree home) (fs/delete-tree project) (fs/delete-tree repos)))))
+
+(deftest an-unknown-sha-fails-naming-the-playbook-and-the-git-error
+  (let [home (temp-dir) project (temp-dir) repos (temp-dir)]
+    (try
+      (let [{:keys [url]} (git-repo! repos "alpha")
+            entry (str url "#" sha40)
+            plan (resolve-in {:playbooks [entry]} home project)
+            attempts (atom [])
+            direct @#'playbook/fetch-direct
+            clone @#'playbook/fetch-clone
+            {:keys [playbook error]} (with-redefs-fn {#'playbook/fetch-direct (fn [& args] (swap! attempts conj :direct) (apply direct args))
+                                                      #'playbook/fetch-clone (fn [& args] (swap! attempts conj :clone) (apply clone args))}
+                                       #(playbook/fetch! (:fetch plan)))]
+        (is (= [:direct :clone] @attempts))
+        (is (= entry playbook))
+        (is (str/includes? error (str "Playbook " entry)))
+        (is (str/includes? error sha40) "git's error names the missing commit")
+        (is (not (fs/exists? (:dir (first (:fetch plan))))))
+        (is (empty? (fs/list-dir (fs/parent (:dir (first (:fetch plan))))))))
+      (finally (fs/delete-tree home) (fs/delete-tree project) (fs/delete-tree repos)))))
+
+(deftest a-failed-direct-fetch-falls-back-to-a-full-clone
+  ;; A local file:// server under protocol v2 serves any sha, so the direct
+  ;; step's refusal is injected here.
+  (let [home (temp-dir) project (temp-dir) repos (temp-dir)]
+    (try
+      (let [{:keys [url sha]} (git-repo! repos "alpha")
+            entry (str url "#" sha)
+            plan (resolve-in {:playbooks [entry]} home project)]
+        (is (nil? (with-redefs-fn {#'playbook/fetch-direct (fn [& _] "Server does not allow request for unadvertised object")}
+                    #(playbook/fetch! (:fetch plan)))))
+        (is (= ["alpha"] (mapv :name (:skills (resolve-in {:playbooks [entry]} home project))))))
+      (finally (fs/delete-tree home) (fs/delete-tree project) (fs/delete-tree repos)))))
+
+(deftest a-checkout-at-another-commit-fails-verification
+  (let [home (temp-dir) project (temp-dir) repos (temp-dir)]
+    (try
+      (let [{:keys [url sha]} (git-repo! repos "alpha")
+            entry (str url "#" sha)
+            plan (resolve-in {:playbooks [entry]} home project)
+            {:keys [error]} (with-redefs-fn {#'playbook/head-sha (constantly sha40)}
+                              #(playbook/fetch! (:fetch plan)))]
+        (is (str/includes? error (str "Playbook " entry)))
+        (is (str/includes? error sha40))
+        (is (str/includes? error sha))
+        (is (not (fs/exists? (:dir (first (:fetch plan)))))))
+      (finally (fs/delete-tree home) (fs/delete-tree project) (fs/delete-tree repos)))))
+
+(deftest a-layout-error-in-a-fetched-pin-names-the-skill
+  (let [home (temp-dir) project (temp-dir) repos (temp-dir)]
+    (try
+      (let [{:keys [dir]} (git-repo! repos "alpha")
+            _ (write-skill! dir "broken" (skill-md "other"))
+            _ (git! dir "add" "-A")
+            _ (git! dir "commit" "-q" "-m" "two")
+            entry (str "file://" dir "#" (git! dir "rev-parse" "HEAD"))]
+        (is (nil? (playbook/fetch! (:fetch (resolve-in {:playbooks [entry]} home project)))))
+        (let [{:keys [errors]} (resolve-in {:playbooks [entry]} home project)]
+          (is (= 1 (count errors)))
+          (is (str/includes? (first errors) (str "Playbook " entry ": Skill broken")))))
+      (finally (fs/delete-tree home) (fs/delete-tree project) (fs/delete-tree repos)))))
+
+(deftest git-variables-in-the-host-environment-do-not-redirect-the-fetch
+  (let [home (temp-dir) project (temp-dir) repos (temp-dir) other (temp-dir)]
+    (try
+      (let [{:keys [url sha]} (git-repo! repos "alpha")
+            _ (git! other "init" "-q")
+            _ (spit (str (fs/path other "own.txt")) "mine")
+            _ (git! other "add" "-A")
+            _ (git! other "commit" "-q" "-m" "own")
+            own-head (git! other "rev-parse" "HEAD")
+            entry (str url "#" sha)
+            env @#'playbook/host-env]
+        (is (nil? (with-redefs-fn {#'playbook/host-env
+                                   #(assoc (env) "GIT_DIR" (str (fs/path other ".git"))
+                                           "GIT_WORK_TREE" other)}
+                    #(playbook/fetch! (:fetch (resolve-in {:playbooks [entry]} home project))))))
+        (is (= own-head (git! other "rev-parse" "HEAD")))
+        (is (= "" (git! other "status" "--porcelain")))
+        (is (= ["alpha"] (mapv :name (:skills (resolve-in {:playbooks [entry]} home project))))))
+      (finally (doseq [d [home project repos other]] (fs/delete-tree d))))))
+
+(deftest a-skill-of-a-git-playbook-that-leads-outside-its-checkout-is-an-error
+  (let [home (temp-dir) project (temp-dir) repos (temp-dir) outside (temp-dir)]
+    (try
+      (write-skill! outside "escape" (skill-md "escape"))
+      (let [{:keys [dir]} (git-repo! repos "alpha")
+            _ (fs/create-sym-link (fs/path dir "skills" "escape") (fs/path outside "skills" "escape"))
+            _ (git! dir "add" "-A")
+            _ (git! dir "commit" "-q" "-m" "link")
+            entry (str "file://" dir "#" (git! dir "rev-parse" "HEAD"))]
+        (is (nil? (playbook/fetch! (:fetch (resolve-in {:playbooks [entry]} home project)))))
+        (let [{:keys [errors skills]} (resolve-in {:playbooks [entry]} home project)]
+          (is (= ["alpha"] (mapv :name skills)))
+          (is (= 1 (count errors)))
+          (is (str/includes? (first errors) (str "Playbook " entry ": Skill escape")))
+          (is (str/includes? (first errors) "outside"))))
+      (finally (doseq [d [home project repos outside]] (fs/delete-tree d))))))

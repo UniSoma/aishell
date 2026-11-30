@@ -1183,7 +1183,10 @@ claude_shared_paths:
 
 **Type:** List of strings
 
-**Values:** Each entry is a path to a local folder, a **Playbook**. In the project config a relative path is read against the project folder; in the global config, against `~/.aishell/`. `~` expands to your home folder.
+**Values:** Each entry is a **Playbook**, either a git repository held at a commit or a local folder:
+
+- `<url>#<sha>` is a git Playbook. The URL is everything before the last `#` and can be anything git accepts, such as `https://github.com/team/playbook.git` or `git@github.com:team/playbook.git`. The part after `#` is the **Playbook pin**: the full 40-character commit sha. A tag, a branch or a short sha is refused, because those can move; put the human label in a YAML comment.
+- Any other entry is a path to a local folder. In the project config a relative path is read against the project folder; in the global config, against `~/.aishell/`. `~` expands to your home folder.
 
 **Layout:** A Playbook holds its Skills one level deep under `skills/`, with no manifest:
 
@@ -1211,13 +1214,19 @@ Keeping `name` and the folder name equal is the only naming every Harness reads 
 
 ```yaml
 playbooks:
+  - https://github.com/team/playbook.git#4f2c9e1b7a3d5f6e8c0b1a2d3e4f5a6b7c8d9e0f  # v1.4.0
   - ./playbooks/team          # relative to the project folder
   - ~/my-skills               # a folder in your home
 ```
 
+**Git Playbooks and the cache:** On start, aishell fetches each pin it does not have yet into `~/.aishell/cache/playbooks/<url-hash>/<sha>/`, one checkout per pin. The fetch runs on the host with your own git and credentials, before the Sandbox starts, so private repositories work and the Sandbox's **Network mode** does not matter. aishell first fetches the commit alone; if that fails for any reason, such as a server that will not serve a commit by sha, it clones the whole repository. The checkout must be at the pinned commit before it goes into the cache. A cached pin is used as it is, without the network, so starts work offline once the cache holds every pin. Skills from a git Playbook are always read-only.
+
 **What the Sandbox gets:** When the Playbooks hold at least one Skill, aishell mounts a container-only folder at `~/.agents/skills` with one read-only mount per Skill inside it. Edits you make to a Skill on the host show up in the Sandbox at once; a new Skill folder shows up on the next start. Claude Code, which does not read `~/.agents/skills`, sees the same Skills through an extra folder passed with `--add-dir`, in both `aishell claude` and the `claude` shell alias. See [HARNESSES.md](HARNESSES.md#playbook-skills) for how each Harness finds them.
 
 **Errors stop the start:**
+- a git pin that is not a full 40-character commit sha, naming the Playbook;
+- a pin that cannot be fetched (offline, an authentication failure, a commit the repository does not have), naming the Playbook and git's error;
+- a Skill folder in a git Playbook that is a symlink leading outside the pinned checkout, naming the Skill;
 - a Playbook folder that does not exist, naming the Playbook;
 - a folder under `skills/` with no `SKILL.md`, naming the Skill;
 - a `SKILL.md` with no `name`, or a `name` that differs from its folder, naming the Skill;
@@ -1225,7 +1234,7 @@ playbooks:
 
 **Notes:**
 - The container-only `~/.agents/skills` hides the `skills/` folder of a host `~/.agents` (or home) that a `mounts` entry brings in. The rest of a mounted `~/.agents` is unchanged. A `mounts` entry whose container path is `~/.agents/skills` itself is not supported alongside Playbooks: declare that folder as a Playbook instead.
-- If a `mounts` entry covers `~/.agents/skills` (a mount of `~/.agents` or of your whole home) and the host folder has no `skills/` yet, aishell creates the missing folders on the host, owned by you, before the start. Otherwise Docker would create them owned by root, or fail on a read-only mount. If a folder cannot be created, the start stops and names it. This is the only write Playbooks make on the host.
+- If a `mounts` entry covers `~/.agents/skills` (a mount of `~/.agents` or of your whole home) and the host folder has no `skills/` yet, aishell creates the missing folders on the host, owned by you, before the start. Otherwise Docker would create them owned by root, or fail on a read-only mount. If a folder cannot be created, the start stops and names it. Apart from the cache under `~/.aishell/cache/playbooks/`, this is the only write Playbooks make on the host.
 - Nothing is written to your project or to any Harness's own config folder.
 - With no `playbooks` entries, or none with Skills, aishell starts the Sandbox exactly as before.
 - See [ADR 0014](adr/0014-playbooks-pinned-by-sha-and-delivered-through-agents-skills.md) for why aishell owns `~/.agents/skills`.

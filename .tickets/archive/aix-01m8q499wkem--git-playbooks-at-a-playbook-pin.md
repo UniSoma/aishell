@@ -1,29 +1,30 @@
 ---
 id: aix-01m8q499wkem
 title: Git Playbooks at a Playbook pin
-status: open
+status: closed
 type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:01.003388252Z'
-updated: '2026-11-30T23:11:10.704456531Z'
+updated: '2026-11-30T23:25:21.990220954Z'
+closed: '2026-11-30T23:25:21.990220954Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
 - settled
 acceptance:
 - title: url#sha entries (https and scp-style) are delivered like folder Playbooks
-  done: false
+  done: true
 - title: Tags, branches and short shas are refused with a full-sha error
-  done: false
+  done: true
 - title: An uncached pin is fetched into the cache; a cached pin is reused without network
-  done: false
+  done: true
 - title: A failed direct sha fetch falls back to a full clone; the checked-out commit is verified against the pin
-  done: false
+  done: true
 - title: An unfetchable pin stops the start naming the Playbook and the git error
-  done: false
+  done: true
 - title: CONFIGURATION.md documents git entries and the cache
-  done: false
+  done: true
 deps:
 - aix-01m8q4996myy
 ---
@@ -83,3 +84,13 @@ Door sweep (the slice adds a refuse rule, a host write and a host network fetch;
 - Cost one caller can cause: the config author can make one start clone a repository of any size into the cache (the full-clone fallback fetches every ref). The slice bounds no asset; trimming the cache is `aishell playbooks prune`, aix-01m8q49bph3x.
 - 1. Trusted: the merged config (declaring a Playbook means trusting it, epic story 52), the user's git and credentials, and `git rev-parse HEAD` in the checkout. 2. Boundary: remote git server to the host cache over the network, then host cache to container through read-only bind mounts. 3. The pin check lives in `playbook/resolve`, the verification in `playbook/fetch!`; the stop is in `build-docker-args-internal`, before any host folder or argv is built. 4. Mechanism: the pin is the cache key and a `<sha>` folder appears only by renaming a verified checkout, so a cached pin is a verified pin and `resolve` can only mount the tree checked out at the declared sha.
 - Refused-case tests, written first: a tag, a branch, a short sha and an empty pin each give a `resolve` error naming the Playbook and "full commit sha", with no git call; an invalid pin sent through `build-docker-args-for-exec` calls `output/error` and returns no argv; an unknown sha stops naming the Playbook and git's error; a commit mismatch leaves no `<sha>` folder.
+
+## Notes
+
+**2026-11-30T23:22:12.055262206Z**
+
+Proposed amendment (land, 2026-11-30): review fixes kept to the Decisions as written, recorded here so their wording can follow. (1) Each fetch works in its temp folder: git runs with the host environment minus the variables that relocate a repository (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...), so a GIT_DIR set by a hook cannot redirect it; credentials and ssh variables pass. (2) The door sweep's mechanism, 'resolve can only mount the tree checked out at the declared sha': a git Playbook's Skill folder that is a symlink leading outside the checkout is a layout error naming the Skill. (3) The start order lives in a new aishell.playbook/prepare! (resolve, fetch!, resolve), called once from build-docker-args-internal (depth-review seam placement). (4) place! uses Files/move, which fails on an existing <sha>; fs/move nested the loser's copy inside it. :fetch is unique by cache folder.
+
+**2026-11-30T23:25:21.990220954Z**
+
+Git Playbooks at a pin: url#<full sha> entries are fetched on the host into ~/.aishell/cache/playbooks/<url-hash>/<sha>/ (direct sha fetch, full-clone fallback, commit verified, atomic placement), reused offline, and delivered like folder Playbooks; non-sha pins and unfetchable pins stop every start path; docs and CHANGELOG.

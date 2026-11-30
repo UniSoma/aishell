@@ -4,6 +4,7 @@
   (:require [clojure.test :refer [deftest is testing]]
             [babashka.fs :as fs]
             [clojure.string :as str]
+            [babashka.process :as p]
             [aishell.util :as util]
             [aishell.docker.run :as run]
             [aishell.output :as output]))
@@ -32,7 +33,8 @@
 
 (defn- build-outcome
   "Build one argv with `builder` (:sandbox or :exec) from `config` and
-   `state` against fixed HOME and project folders. Returns {:argv argv}, or
+   `state` against fixed HOME and project folders, with harness passthrough
+   variables reading as unset. Returns {:argv argv :error stderr}, or
    {:error stderr} when the build calls output/error."
   [builder home project config state]
   (let [err (java.io.StringWriter.)
@@ -44,11 +46,13 @@
     (binding [*err* err]
       (with-redefs [util/get-home (constantly home)
                     util/state-dir (constantly (str (fs/path home "state")))
+                    run/host-env (constantly nil)
                     output/exit! (fn [_] (throw (ex-info "exit" {})))]
         (try
-          {:argv (case builder
-                   :sandbox (run/build-docker-args (assoc inputs :skip-pre-start false))
-                   :exec (run/build-docker-args-for-exec (assoc inputs :tty? false)))}
+          (let [argv (case builder
+                       :sandbox (run/build-docker-args (assoc inputs :skip-pre-start false))
+                       :exec (run/build-docker-args-for-exec (assoc inputs :tty? false)))]
+            {:argv argv :error (str err)})
           (catch clojure.lang.ExceptionInfo _
             {:error (str err)}))))))
 
@@ -147,3 +151,54 @@
           (spit agents "a file where a folder belongs")
           (let [{:keys [error]} (build-outcome :sandbox home project {:playbooks ["pb"] :mounts ["~"]} {})]
             (is (str/includes? (str error) skills))))))))
+
+
+(defn- git-playbook-repo!
+  "A file:// git repo under `parent` holding Skill alpha. Returns url#sha."
+  [parent]
+  (let [dir (str (fs/path parent "pb-repo"))
+        git (fn [& args]
+              (let [{:keys [exit out err]} (apply p/shell {:dir dir :out :string :err :string :continue true}
+                                                  "git" "-c" "user.email=t@t" "-c" "user.name=t" args)]
+                (when-not (zero? exit) (throw (ex-info err {})))
+                (str/trim out)))]
+    (write-skill! dir "alpha")
+    (git "init" "-q")
+    (git "add" "-A")
+    (git "commit" "-q" "-m" "one")
+    (str "file://" dir "#" (git "rev-parse" "HEAD"))))
+
+(deftest a-git-playbook-is-fetched-and-mounted-at-start
+  (with-home-and-project
+    (fn [home project]
+      (let [entry (git-playbook-repo! project)
+            target (str home "/.agents/skills")
+            {:keys [argv error]} (build-outcome :sandbox home project {:playbooks [entry]} {:with-claude true})]
+        (is (str/includes? error (str "Fetching Playbook " entry)))
+        (is (boolean (some #(and (str/starts-with? % (str home "/.aishell/cache/playbooks/"))
+                                 (str/ends-with? % (str "/skills/alpha:" target "/alpha:ro")))
+                           (flag-values argv "-v"))))
+        (is (boolean (some #{"AISHELL_CLAUDE_ADD_DIR=/aishell/claude-playbooks"} argv)))
+        (testing "a cached pin starts without fetching"
+          (let [again (build-outcome :exec home project {:playbooks [entry]} {})]
+            (is (boolean (:argv again)))
+            (is (not (str/includes? (:error again) "Fetching")))))))))
+
+(deftest git-playbook-errors-stop-every-start-path
+  (with-home-and-project
+    (fn [home project]
+      (doseq [builder [:sandbox :exec]]
+        (testing (str "the " (name builder) " build stops on a pin that is not a full sha")
+          (let [{:keys [argv error]} (build-outcome builder home project
+                                                    {:playbooks ["https://example.com/pb.git#v1.0"]} {})]
+            (is (false? (boolean argv)))
+            (is (str/includes? error "Playbook https://example.com/pb.git#v1.0"))
+            (is (str/includes? error "full commit sha"))
+            (is (not (fs/exists? (fs/path home ".aishell" "cache")))))))
+      (testing "an unfetchable pin stops the start naming the Playbook and git's error"
+        (let [entry (git-playbook-repo! project)
+              bad (str (subs entry 0 (inc (str/last-index-of entry "#"))) "0123456789abcdef0123456789abcdef01234567")
+              {:keys [argv error]} (build-outcome :exec home project {:playbooks [bad]} {})]
+          (is (false? (boolean argv)))
+          (is (str/includes? error (str "Playbook " bad ": cannot fetch")))
+          (is (str/includes? error "0123456789abcdef0123456789abcdef01234567")))))))

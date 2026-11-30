@@ -686,16 +686,24 @@
       (catch Exception e
         (output/error (str "Cannot create " dir " for Playbook Skills: " (.getMessage e)))))))
 
+(defn- report-fetch
+  "Say on stderr which Playbook pin is being fetched. Silent in JSON mode."
+  [{:keys [playbook]}]
+  (when-not output/*json-output*
+    (binding [*out* *err*]
+      (println (str "Fetching Playbook " playbook)))))
+
 (defn- build-docker-args-internal
   "Build the docker run argument vector shared by build-docker-args and
    build-docker-args-for-exec. Exits through output/error on a refused entry,
-   a Playbook layout error or a host folder it cannot create, and creates the
+   a Playbook entry or layout error, a Playbook pin it cannot fetch or a host
+   folder it cannot create. Fetches missing Playbook pins into the cache and creates the
    Playbook plan's missing host folders before building."
   [{:keys [project-dir image-tag config state git-identity skip-pre-start skip-interactive container-name tty-flags harness-volume-name unsafe-docker-args]}]
   ;; Refuse before anything below creates host config paths
   (validation/check-refused-entries! (refused-entries config) unsafe-docker-args)
   (let [home (util/get-home)
-        plan (playbook/resolve config project-dir home)
+        plan (playbook/prepare! config project-dir home report-fetch)
         _ (when-let [error (first (:errors plan))]
             (output/error error))
         _ (ensure-playbook-host-dirs! plan)
