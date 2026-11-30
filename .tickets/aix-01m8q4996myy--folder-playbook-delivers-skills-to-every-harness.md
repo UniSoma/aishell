@@ -6,7 +6,7 @@ type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:00.308811748Z'
-updated: '2026-11-30T21:03:00.527190778Z'
+updated: '2026-11-30T21:19:36.778678685Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
@@ -47,3 +47,9 @@ A user lists a local folder in `playbooks:` (project or global config) and, on t
 Host-only checks (no Docker in the agent sandbox; hand the user exact commands): (1) per-Skill mounts inside the container-only `~/.agents/skills` leave no empty folders in a host-mounted `~/.agents`; (2) Claude Code loads Skills through an `--add-dir` folder whose `.claude/skills` is a symlink. If (2) fails, fall back to a second container-only folder carrying the same per-Skill mounts.
 
 See ADR 0014 and the skill-discovery research document on the epic.
+
+## Notes
+
+**2026-11-30T21:19:36.778678685Z**
+
+2026-11-30T21:19Z host check 1 (wip/land/playbooks-host-check-1.sh, run by the user on the host). Host-side results: host ~/.agents bind with skills/ present plus tmpfs or anonymous ~/.agents/skills and per-Skill mounts: host unchanged (cases A, C, F, F read-only). Host ~/.agents WITHOUT skills/: Docker creates an empty skills/ in the host folder (cases B tmpfs, D anon). Host ~/.agents read-only WITHOUT skills/: docker run fails, "make mountpoint .../.agents/skills: read-only file system" (case E). Control G (no inner mount) leaves skills/probe-a and skills/probe-b on the host, so the check detects residue. The in-container lines showed Permission denied on /home/developer (script runs --user without the entrypoint), which does not affect the host-side reading. Verdict: the no-residue claim holds only when host ~/.agents already has skills/.
