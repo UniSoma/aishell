@@ -202,3 +202,40 @@
           (is (false? (boolean argv)))
           (is (str/includes? error (str "Playbook " bad ": cannot fetch")))
           (is (str/includes? error "0123456789abcdef0123456789abcdef01234567")))))))
+
+(deftest an-exact-agents-skills-mount-is-left-out-with-a-warning
+  (with-home-and-project
+    (fn [home project]
+      (let [host-skills (str (fs/path home ".agents" "skills"))
+            target (str home "/.agents/skills")]
+        (write-skill! (str (fs/path project "pb")) "alpha")
+        (fs/create-dirs host-skills)
+        (doseq [builder [:sandbox :exec]]
+          (testing (str "the " (name builder) " argv")
+            (let [{:keys [argv error]} (build-outcome builder home project
+                                                      {:playbooks ["pb"] :mounts ["~/.agents/skills"]}
+                                                      {:with-codex true})]
+              (is (not-any? #{(str host-skills ":" target)} (flag-values argv "-v")))
+              (is (str/includes? error "mounts entry ~/.agents/skills is left out")))))
+        (testing "without Playbooks the mount stays"
+          (let [{:keys [argv]} (build-outcome :sandbox home project {:mounts ["~/.agents/skills"]} {})]
+            (is (some #{(str host-skills ":" target)} (flag-values argv "-v")))))))))
+
+(deftest a-harness-skill-clash-warns-and-the-start-goes-on
+  (with-home-and-project
+    (fn [home project]
+      (write-skill! (str (fs/path project "pb")) "alpha")
+      (fs/create-dirs (fs/path home ".codex" "skills" "alpha"))
+      (let [{:keys [argv error]} (build-outcome :sandbox home project {:playbooks ["pb"]} {:with-codex true})]
+        (is (some? argv))
+        (is (str/includes? error (str (fs/path home ".codex" "skills" "alpha"))))))))
+
+(deftest a-malformed-map-entry-stops-every-start-path
+  (with-home-and-project
+    (fn [home project]
+      (write-skill! (str (fs/path project "pb")) "alpha")
+      (doseq [builder [:sandbox :exec]]
+        (let [{:keys [argv error]} (build-outcome builder home project
+                                                  {:playbooks [{:source "pb" :writable true}]} {})]
+          (is (nil? argv))
+          (is (str/includes? (str error) "unknown key writable")))))))

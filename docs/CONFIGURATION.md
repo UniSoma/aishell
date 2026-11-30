@@ -1181,12 +1181,18 @@ claude_shared_paths:
 
 **Purpose:** Give every Harness in the Sandbox the same Skills, declared in config instead of copied into each Harness's own folders.
 
-**Type:** List of strings
+**Type:** List of strings or maps
 
 **Values:** Each entry is a **Playbook**, either a git repository held at a commit or a local folder:
 
 - `<url>#<sha>` is a git Playbook. The URL is everything before the last `#` and can be anything git accepts, such as `https://github.com/team/playbook.git` or `git@github.com:team/playbook.git`. The part after `#` is the **Playbook pin**: the full 40-character commit sha. A tag, a branch or a short sha is refused, because those can move; put the human label in a YAML comment.
 - Any other entry is a path to a local folder. In the project config a relative path is read against the project folder; in the global config, against `~/.aishell/`. `~` expands to your home folder.
+- A map entry takes the keys `source`, `ref`, `skills` and `name`, and no others. `source` with `ref` means the same as the string `<source>#<ref>`, so `ref` is the full commit sha; `source` alone means the same as the string `<source>`. `skills` lists the Skills to take from the Playbook; without it, every Skill is taken. `name` names the Playbook; without it, the name is the folder's basename or the repository's (`playbook` for `git@github.com:team/playbook.git`).
+
+**Names and duplicates:**
+- Every Playbook needs its own name. Two Playbooks with the same name stop the start; give one a `name`. This includes one repository at two pins, which are two Playbooks.
+- Entries for the same Playbook (the same folder, or the same URL at the same pin), for example one in the global config and one in the project config, become one Playbook. Their `skills` lists combine, and an entry with no `skills` takes every Skill.
+- Two Playbooks that both provide a Skill with the same name stop the start, naming both. A `skills` list on one of them resolves it.
 
 **Layout:** A Playbook holds its Skills one level deep under `skills/`, with no manifest:
 
@@ -1217,6 +1223,10 @@ playbooks:
   - https://github.com/team/playbook.git#4f2c9e1b7a3d5f6e8c0b1a2d3e4f5a6b7c8d9e0f  # v1.4.0
   - ./playbooks/team          # relative to the project folder
   - ~/my-skills               # a folder in your home
+  - source: https://github.com/acme/skills.git
+    ref: 9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b  # v2.0.0
+    skills: [review-sql]      # only this Skill
+    name: acme
 ```
 
 **Git Playbooks and the cache:** On start, aishell fetches each pin it does not have yet into `~/.aishell/cache/playbooks/<url-hash>/<sha>/`, one checkout per pin. The fetch runs on the host with your own git and credentials, before the Sandbox starts, so private repositories work and the Sandbox's **Network mode** does not matter. aishell first fetches the commit alone; if that fails for any reason, such as a server that will not serve a commit by sha, it clones the whole repository. The checkout must be at the pinned commit before it goes into the cache. A cached pin is used as it is, without the network, so starts work offline once the cache holds every pin. Skills from a git Playbook are always read-only.
@@ -1224,6 +1234,10 @@ playbooks:
 **What the Sandbox gets:** When the Playbooks hold at least one Skill, aishell mounts a container-only folder at `~/.agents/skills` with one read-only mount per Skill inside it. Edits you make to a Skill on the host show up in the Sandbox at once; a new Skill folder shows up on the next start. Claude Code, which does not read `~/.agents/skills`, sees the same Skills through an extra folder passed with `--add-dir`, in both `aishell claude` and the `claude` shell alias. See [HARNESSES.md](HARNESSES.md#playbook-skills) for how each Harness finds them.
 
 **Errors stop the start:**
+- an entry that is not a string or a map, a map with a key other than `source`, `ref`, `skills` and `name`, a map with no `source` or a blank one, a map whose `source` holds a `#` while `ref` is also given, a `skills` value that is not a list of names, or a blank `name`, naming the entry;
+- a `skills` list naming a Skill the Playbook does not have, naming the Playbook and the Skill;
+- two Playbooks with the same name, or one Playbook given two different names, naming both;
+- two Playbooks providing a Skill with the same name, naming both and the Skill;
 - a git pin that is not a full 40-character commit sha, naming the Playbook;
 - a pin that cannot be fetched (offline, an authentication failure, a commit the repository does not have), naming the Playbook and git's error;
 - a Skill folder in a git Playbook that is a symlink leading outside the pinned checkout, naming the Skill;
@@ -1232,8 +1246,16 @@ playbooks:
 - a `SKILL.md` with no `name`, or a `name` that differs from its folder, naming the Skill;
 - a `skills/` folder or `SKILL.md` that cannot be read, naming the Playbook or the Skill.
 
+Only the Skills a `skills` list selects are checked, so a broken Skill you leave out does not stop the start.
+
+**Warnings (the start goes on):**
+- a Playbook with no `skills/` folder delivers no Skills, naming the Playbook;
+- while the Playbooks deliver Skills, a `mounts` entry whose container path is exactly `~/.agents/skills` is left out of the Sandbox, naming the entry;
+- while the Playbooks deliver Skills, a host `~/.agents/skills` folder that a `mounts` entry brings in (a mount of `~/.agents` or of your whole home) is hidden by the Playbooks' own `~/.agents/skills`, unless the folder above it, such as `~/.agents`, is itself a declared Playbook. Declare it to keep those Skills;
+- a Playbook Skill with the same name as a Skill in an enabled Harness's own host skills folder (`~/.claude/skills`, `~/.config/opencode/skills`, `~/.codex/skills`, `~/.copilot/skills`, `~/.gemini/skills`, `~/.pi/agent/skills` or `~/.omp/agent/skills`), naming both paths, since one may shadow the other.
+
 **Notes:**
-- The container-only `~/.agents/skills` hides the `skills/` folder of a host `~/.agents` (or home) that a `mounts` entry brings in. The rest of a mounted `~/.agents` is unchanged. A `mounts` entry whose container path is `~/.agents/skills` itself is not supported alongside Playbooks: declare that folder as a Playbook instead.
+- The container-only `~/.agents/skills` hides the `skills/` folder of a host `~/.agents` (or home) that a `mounts` entry brings in. The rest of a mounted `~/.agents` is unchanged. A `mounts` entry whose container path is `~/.agents/skills` itself is left out while Playbooks deliver Skills: to keep its Skills, declare a folder that holds them under `skills/` as a Playbook instead.
 - If a `mounts` entry covers `~/.agents/skills` (a mount of `~/.agents` or of your whole home) and the host folder has no `skills/` yet, aishell creates the missing folders on the host, owned by you, before the start. Otherwise Docker would create them owned by root, or fail on a read-only mount. If a folder cannot be created, the start stops and names it. Apart from the cache under `~/.aishell/cache/playbooks/`, this is the only write Playbooks make on the host.
 - Nothing is written to your project or to any Harness's own config folder.
 - With no `playbooks` entries, or none with Skills, aishell starts the Sandbox exactly as before.

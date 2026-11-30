@@ -106,7 +106,7 @@ aishell/
 - **docker/volume.clj:** Harness volume hashing, creation, population, listing, pruning; the VSCode server volume's creation and status
 - **info.clj:** Display the project's resource caps, Security profile and image stack info (the Foundation image's contents, Base image and Project extension status, harnesses)
 - **config.clj:** Load and merge YAML configs (global + project)
-- **playbook.clj:** Resolve the `playbooks` config into a delivery plan: the Skills to mount, the layout errors that stop the start, the host folders to create first and the git pins to fetch; fetch those pins into the cache under `~/.aishell/cache/playbooks/`
+- **playbook.clj:** Resolve the `playbooks` config into a delivery plan: the Skills to mount, the errors that stop the start, the warnings, the `mounts` entries to leave out, the host folders to create first and the git pins to fetch; fetch those pins into the cache under `~/.aishell/cache/playbooks/`
 - **run.clj:** High-level container lifecycle (detection, pre-start, exec)
 - **state.clj:** Read/write EDN state (foundation-hash, harness-volume-name, etc.)
 - **migration.clj:** Version migration warnings and markers
@@ -263,6 +263,7 @@ Optional keys, each read by one derivation unless its row names more:
 | `:add-dir-flag` | flag that points the harness at an extra directory; marks a harness that reads Playbook Skills only through one, so it gets `<flag>=<dir>` when the start has Playbook Skills; read by `launch-argv` and, to set the folder's env var, by `docker/run.clj` ([ADR 0014](adr/0014-playbooks-pinned-by-sha-and-delivered-through-agents-skills.md)) |
 | `:alias` | emit a shell alias in the sandbox; `{:always? false}` means only when it has args |
 | `:config-paths` | home-relative dirs/files created on the host and mounted into the container |
+| `:skills-path` | the harness's own home-relative host skills folder, as path components; a delivered Playbook Skill with a folder of the same name there gets a warning; read by `playbook/resolve` |
 | `:credentials-file-env` | env var naming a host credentials file to mount read-only |
 | `:env-passthrough` | host env vars forwarded when set, in declared order |
 | `:runtime-env` | fixed env entries applied when enabled; they override config `env` and lose only to `docker_args` ([ADR 0008](adr/0008-harness-owned-runtime-environment-precedence.md)) |

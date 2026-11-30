@@ -20,10 +20,12 @@
   (str "---\nname: " name "\ndescription: test skill\n---\n\nBody.\n"))
 
 (defn- resolve-in
-  "Resolve `config` with HOME and the project folder pointed at temp dirs."
-  [config home project]
-  (with-redefs [util/get-home (constantly home)]
-    (playbook/resolve config project home)))
+  "Resolve `config` with HOME and the project folder pointed at temp dirs,
+   and `state` as the setup state (none by default)."
+  ([config home project] (resolve-in config home project nil))
+  ([config home project state]
+   (with-redefs [util/get-home (constantly home)]
+     (playbook/resolve config project home state))))
 
 (deftest a-missing-folder-is-an-error-naming-the-playbook
   (let [home (temp-dir) project (temp-dir)]
@@ -78,14 +80,14 @@
         (spit (str (fs/path pb "skills" "README.md")) "not a Skill")
         (testing "a relative path resolves against the project folder; files in skills/ are not Skills"
           (is (= {:errors [] :host-dirs []
-                  :skills [{:playbook "pb" :name "alpha" :host-path a}
-                           {:playbook "pb" :name "beta" :host-path b}]}
+                  :skills [{:playbook "pb" :playbook-name "pb" :name "alpha" :host-path a}
+                           {:playbook "pb" :playbook-name "pb" :name "beta" :host-path b}]}
                  (select-keys (resolve-in {:playbooks ["pb"]} home project)
                               [:errors :host-dirs :skills]))))
         (testing "~ expands to the home folder"
           (let [hpb (str (fs/path home "mine"))
                 c (write-skill! hpb "gamma" (skill-md "gamma"))]
-            (is (= [{:playbook "~/mine" :name "gamma" :host-path c}]
+            (is (= [{:playbook "~/mine" :playbook-name "mine" :name "gamma" :host-path c}]
                    (:skills (resolve-in {:playbooks ["~/mine"]} home project))))))
         (testing "an absolute path is used as written"
           (is (= ["alpha" "beta"]
@@ -263,8 +265,8 @@
           (testing "the second plan reads the Skills from the cache"
             (is (= [] (:errors again)))
             (is (= [] (:fetch again)))
-            (is (= [{:playbook entry :name "alpha" :host-path (str (fs/path pin-dir "skills" "alpha"))}
-                    {:playbook entry :name "beta" :host-path (str (fs/path pin-dir "skills" "beta"))}]
+            (is (= [{:playbook entry :playbook-name "src-repo" :name "alpha" :host-path (str (fs/path pin-dir "skills" "alpha"))}
+                    {:playbook entry :playbook-name "src-repo" :name "beta" :host-path (str (fs/path pin-dir "skills" "beta"))}]
                    (:skills again))))
           (testing "the cache holds the tree without .git or temp folders"
             (is (fs/regular-file? (fs/path pin-dir "README.md")))
@@ -376,3 +378,185 @@
           (is (str/includes? (first errors) (str "Playbook " entry ": Skill escape")))
           (is (str/includes? (first errors) "outside"))))
       (finally (doseq [d [home project repos outside]] (fs/delete-tree d))))))
+
+(defn- with-temp
+  "Call (f home project) with fresh temp folders, removed afterwards."
+  [f]
+  (let [home (temp-dir) project (temp-dir)]
+    (try (f home project)
+         (finally (fs/delete-tree home) (fs/delete-tree project)))))
+
+(defn- has-error? [plan & parts]
+  (some (fn [e] (every? #(str/includes? e %) parts)) (:errors plan)))
+
+(defn- has-warning? [plan & parts]
+  (some (fn [w] (every? #(str/includes? w %) parts)) (:warnings plan)))
+
+(deftest a-map-entry-means-what-its-string-form-means
+  (with-temp (fn [home project]
+    (let [pb (str (fs/path project "pb"))]
+      (write-skill! pb "alpha" (skill-md "alpha"))
+      (is (= ["alpha"] (mapv :name (:skills (resolve-in {:playbooks [{:source "pb"}]} home project)))))
+      (testing "source and ref together are a git Playbook at that pin"
+        (let [plan (resolve-in {:playbooks [{:source "https://example.com/team/pb.git" :ref "v1"}]} home project)]
+          (is (has-error? plan "https://example.com/team/pb.git" "full commit sha"))))))))
+
+(deftest a-malformed-map-entry-is-an-error-naming-the-entry
+  (with-temp (fn [home project]
+    (write-skill! (str (fs/path project "pb")) "alpha" (skill-md "alpha"))
+    (doseq [[entry parts]
+            [[{:source "pb" :writable true} ["pb" "unknown key" "writable"]]
+             [{:source "pb" :colour "red" :size 1} ["pb" "colour" "size"]]
+             [{:ref "abc"} ["source"]]
+             [{:source "  "} ["source"]]
+             [{:source "https://h/x.git#abc" :ref "def"} ["https://h/x.git#abc" "#"]]
+             [{:source "pb" :skills "alpha"} ["pb" "skills"]]
+             [{:source "pb" :skills ["alpha" 3]} ["pb" "skills"]]
+             [{:source "pb" :name ""} ["pb" "name"]]
+             [42 ["42" "string or a map"]]
+             [["pb"] ["string or a map"]]]]
+      (let [plan (resolve-in {:playbooks [entry]} home project)]
+        (is (empty? (:skills plan)) (pr-str entry))
+        (is (apply has-error? plan parts) (pr-str [entry (:errors plan)])))))))
+
+(deftest a-skills-filter-selects-skills-and-a-missing-name-stops-the-start
+  (with-temp (fn [home project]
+    (let [pb (str (fs/path project "pb"))]
+      (write-skill! pb "alpha" (skill-md "alpha"))
+      (write-skill! pb "beta" (skill-md "beta"))
+      (fs/create-dirs (fs/path pb "skills" "broken"))
+      (testing "only the named Skills are taken, and an unselected broken Skill is not checked"
+        (let [plan (resolve-in {:playbooks [{:source "pb" :skills ["beta"]}]} home project)]
+          (is (= [] (:errors plan)))
+          (is (= ["beta"] (mapv :name (:skills plan))))))
+      (testing "an empty filter takes nothing"
+        (is (= [] (:skills (resolve-in {:playbooks [{:source "pb" :skills []}]} home project)))))
+      (testing "a name that is not a Skill folder stops the start, naming both"
+        (let [plan (resolve-in {:playbooks [{:source "pb" :skills ["alpha" "gamma"]}]} home project)]
+          (is (has-error? plan "pb" "gamma"))))))))
+
+(deftest playbook-names-default-to-the-basename-and-must-differ
+  (with-temp (fn [home project]
+    (let [a (str (fs/path project "one" "team"))
+          b (str (fs/path project "two" "team"))]
+      (write-skill! a "alpha" (skill-md "alpha"))
+      (write-skill! b "beta" (skill-md "beta"))
+      (testing "two folders with one basename share the default name"
+        (let [plan (resolve-in {:playbooks ["one/team" "two/team"]} home project)]
+          (is (has-error? plan "one/team" "two/team" "team"))))
+      (testing "a name resolves it"
+        (let [plan (resolve-in {:playbooks ["one/team" {:source "two/team" :name "other"}]} home project)]
+          (is (= [] (:errors plan)))
+          (is (= [["alpha" "team"] ["beta" "other"]] (mapv (juxt :name :playbook-name) (:skills plan))))))
+      (testing "git URLs name the repository, https and scp-style alike"
+        (let [sha1 (apply str (repeat 40 "a")) sha2 (apply str (repeat 40 "b"))
+              plan (resolve-in {:playbooks [(str "https://example.com/team/playbook.git#" sha1)
+                                            (str "git@example.com:other/playbook.git#" sha2)]}
+                               home project)]
+          (is (has-error? plan "playbook" "https://example.com/team/playbook.git" "git@example.com:other/playbook.git"))))))))
+
+(deftest entries-for-one-playbook-collapse-and-union-their-filters
+  (with-temp (fn [home project]
+    (let [pb (str (fs/path project "pb"))]
+      (doseq [s ["alpha" "beta" "gamma"]] (write-skill! pb s (skill-md s)))
+      (testing "a folder written two ways is one Playbook"
+        (let [plan (resolve-in {:playbooks ["pb" pb]} home project)]
+          (is (= [] (:errors plan)))
+          (is (= ["alpha" "beta" "gamma"] (mapv :name (:skills plan))))))
+      (testing "filters union"
+        (is (= ["alpha" "gamma"]
+               (mapv :name (:skills (resolve-in {:playbooks [{:source "pb" :skills ["alpha"]}
+                                                             {:source "pb" :skills ["gamma"]}]}
+                                                home project))))))
+      (testing "an entry with no filter takes every Skill"
+        (is (= ["alpha" "beta" "gamma"]
+               (mapv :name (:skills (resolve-in {:playbooks [{:source "pb" :skills ["alpha"]} "pb"]}
+                                                home project))))))
+      (testing "a later duplicate keeps the first entry's name, and another explicit name is an error"
+        (is (has-error? (resolve-in {:playbooks ["pb" {:source "pb" :name "x"}]} home project) "pb" "x"))
+        (is (= [] (:errors (resolve-in {:playbooks ["pb" {:source "pb" :name "pb"}]} home project)))))
+      (testing "two different explicit names for one Playbook are an error"
+        (is (has-error? (resolve-in {:playbooks [{:source "pb" :name "x"} {:source "pb" :name "y"}]} home project)
+                        "pb" "x" "y")))))))
+
+(deftest one-repository-at-two-pins-is-two-playbooks
+  (with-temp (fn [home project]
+    (let [sha1 (apply str (repeat 40 "a")) sha2 (apply str (repeat 40 "b"))
+          url "https://example.com/team/pb.git"
+          plan (resolve-in {:playbooks [{:source url :ref sha1 :name "old"} {:source url :ref sha2 :name "new"}]}
+                           home project)]
+      (is (= [] (:errors plan)))
+      (is (= 2 (count (:fetch plan))))))))
+
+(deftest two-playbooks-with-one-skill-name-stop-the-start
+  (with-temp (fn [home project]
+    (write-skill! (str (fs/path project "a")) "shared" (skill-md "shared"))
+    (write-skill! (str (fs/path project "b")) "shared" (skill-md "shared"))
+    (write-skill! (str (fs/path project "b")) "own" (skill-md "own"))
+    (let [plan (resolve-in {:playbooks ["a" "b"]} home project)]
+      (is (has-error? plan "shared" "a" "b")))
+    (testing "a filter resolves it"
+      (let [plan (resolve-in {:playbooks ["a" {:source "b" :skills ["own"]}]} home project)]
+        (is (= [] (:errors plan)))
+        (is (= ["shared" "own"] (mapv :name (:skills plan)))))))))
+
+(deftest a-playbook-folder-without-skills-warns-and-delivers-nothing
+  (with-temp (fn [home project]
+    (fs/create-dirs (fs/path project "empty"))
+    (let [plan (resolve-in {:playbooks ["empty"]} home project)]
+      (is (= [] (:errors plan)))
+      (is (= [] (:skills plan)))
+      (is (has-warning? plan "empty" "skills/"))))))
+
+(deftest an-exact-agents-skills-mount-is-dropped-with-a-warning
+  (with-temp (fn [home project]
+    (write-skill! (str (fs/path project "pb")) "alpha" (skill-md "alpha"))
+    (fs/create-dirs (fs/path home ".agents" "skills"))
+    (fs/create-dirs (fs/path home "other"))
+    (let [target (str home "/.agents/skills")
+          mounts ["~/.agents/skills" (str "~/other:" target "/:ro") "~/other"]
+          plan (resolve-in {:playbooks ["pb"] :mounts mounts} home project)]
+      (is (= ["~/.agents/skills" (str "~/other:" target "/:ro")] (:dropped-mounts plan)))
+      (is (has-warning? plan "~/.agents/skills"))
+      (is (has-warning? plan (str "~/other:" target "/:ro")))
+      (testing "without Skills nothing is dropped"
+        (is (= [] (:dropped-mounts (resolve-in {:mounts mounts} home project)))))))))
+
+(deftest a-mount-hiding-host-agents-skills-warns-unless-declared
+  (with-temp (fn [home project]
+    (write-skill! (str (fs/path project "pb")) "alpha" (skill-md "alpha"))
+    (let [agents (str (fs/path home ".agents"))
+          skills (str (fs/path agents "skills"))
+          plan-for (fn [mounts playbooks] (resolve-in {:playbooks playbooks :mounts mounts} home project))]
+      (fs/create-dirs agents)
+      (testing "no skills folder under the mount: nothing is hidden"
+        (is (not (has-warning? (plan-for ["~/.agents"] ["pb"]) "hidden"))))
+      (fs/create-dirs skills)
+      (testing "a ~/.agents mount hides host Skills"
+        (is (has-warning? (plan-for ["~/.agents"] ["pb"]) "~/.agents" skills "hidden by Playbooks")))
+      (testing "a whole-home mount hides them too"
+        (is (has-warning? (plan-for ["~"] ["pb"]) skills "hidden by Playbooks")))
+      (testing "declaring ~/.agents as a Playbook keeps them"
+        (is (not (has-warning? (plan-for ["~/.agents"] ["pb" "~/.agents"]) "hidden"))))
+      (testing "without Skills there is no warning"
+        (is (= [] (:warnings (plan-for ["~/.agents"] [])))))))))
+
+(deftest a-skill-sharing-a-name-with-a-harness-own-skill-warns
+  (with-temp (fn [home project]
+    (let [alpha (write-skill! (str (fs/path project "pb")) "alpha" (skill-md "alpha"))
+          claude-alpha (str (fs/path home ".claude" "skills" "alpha"))
+          codex-alpha (str (fs/path home ".codex" "skills" "alpha"))]
+      (fs/create-dirs claude-alpha)
+      (fs/create-dirs codex-alpha)
+      (testing "each enabled Harness with a clash gives one warning naming both paths"
+        (let [plan (resolve-in {:playbooks ["pb"]} home project {:with-claude true :with-codex true})]
+          (is (has-warning? plan alpha claude-alpha))
+          (is (has-warning? plan alpha codex-alpha))))
+      (testing "a Harness that is not enabled gives none"
+        (let [plan (resolve-in {:playbooks ["pb"]} home project {:with-claude true})]
+          (is (has-warning? plan claude-alpha))
+          (is (not (has-warning? plan codex-alpha)))))))))
+
+(deftest global-map-entries-anchor-at-the-global-config-folder
+  (is (= [{:source "/cfg/rel"} {:source "/abs"} {:source "rel" :ref "x"}]
+         (playbook/anchor-global-entries [{:source "rel"} {:source "/abs"} {:source "rel" :ref "x"}] "/cfg"))))

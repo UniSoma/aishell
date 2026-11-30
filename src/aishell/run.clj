@@ -237,7 +237,7 @@
             ;; build-docker-args resolved the plan too and stopped on its
             ;; errors; this second read only picks the --add-dir folder
             playbook-dir (playbook/claude-add-dir
-                          (playbook/resolve cfg project-dir (util/get-home)))
+                          (playbook/resolve cfg project-dir (util/get-home) state))
 
             container-cmd (container-command cmd defaults-vec harness-args skip-perms?
                                              playbook-dir)

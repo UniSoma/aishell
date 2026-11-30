@@ -3,16 +3,18 @@
    Playbook pin, or local folders, each holding Skills under skills/.
 
    `resolve` turns a merged config into a delivery plan: the Skills to mount,
-   the layout errors that stop the start, the host folders aishell creates
-   first so Docker does not create them as root (ADR 0014), and the git pins
-   the cache lacks. It reads the filesystem and writes nothing. `fetch!` runs
-   git on the host to fill the pin cache, and `prepare!` resolves, fetches and
-   resolves again; those two are the only public functions here that write."
+   the errors that stop the start, the warnings to print, the `mounts`
+   entries to leave out, the host folders aishell creates first so Docker
+   does not create them as root (ADR 0014), and the git pins the cache lacks.
+   It reads the filesystem and writes nothing. `fetch!` runs git on the host
+   to fill the pin cache, and `prepare!` resolves, fetches and resolves
+   again; those two are the only public functions here that write."
   (:refer-clojure :exclude [resolve])
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
             [clj-yaml.core :as yaml]
             [clojure.string :as str]
+            [aishell.harness :as harness]
             [aishell.util :as util]))
 
 (def claude-playbook-dir
@@ -35,17 +37,22 @@
   "Read each relative folder entry of the global config's `playbooks`
    against `config-dir` (~/.aishell), so it keeps its meaning after the merge
    with a project config, whose relative entries `resolve` reads against the
-   project folder. An entry that is absolute once ~ and variables are
-   expanded, and any entry that is not a folder entry, is left as written."
+   project folder. A map entry without a ref has its source read the same
+   way. An entry that is absolute once ~ and variables are expanded, and any
+   entry that is not a folder entry, is left as written."
   [entries config-dir]
-  (if (sequential? entries)
-    (mapv (fn [entry]
-            (if (and (folder-entry? entry)
-                     (not (fs/absolute? (util/expand-path entry))))
-              (str (fs/normalize (fs/path config-dir entry)))
-              entry))
-          entries)
-    entries))
+  (let [anchor (fn [entry]
+                 (if (and (folder-entry? entry)
+                          (not (fs/absolute? (util/expand-path entry))))
+                   (str (fs/normalize (fs/path config-dir entry)))
+                   entry))]
+    (if (sequential? entries)
+      (mapv (fn [entry]
+              (if (and (map? entry) (not (contains? entry :ref)))
+                (update entry :source anchor)
+                (anchor entry)))
+            entries)
+      entries)))
 
 (defn- entry-path
   "Absolute host path of a folder entry: ~ expanded, a relative path read
@@ -67,60 +74,73 @@
 
 (defn- check-skill
   "Either {:skill ...} or {:error msg} for Skill folder `dir` of Playbook
-   `entry`."
-  [entry dir]
+   `pb`."
+  [{:keys [label name]} dir]
   (let [folder (str (fs/file-name dir))
         skill-md (fs/path dir "SKILL.md")
-        prefix (str "Playbook " entry ": Skill " folder)]
+        prefix (str "Playbook " label ": Skill " folder)]
     (cond
       (not (fs/regular-file? skill-md))
       {:error (str prefix " has no SKILL.md")}
 
       :else
       (let [text (try (slurp (str skill-md)) (catch Exception e e))
-            name (when (string? text) (skill-md-name text))]
+            skill-name (when (string? text) (skill-md-name text))]
         (cond
           (instance? Exception text)
           {:error (str prefix ": cannot read SKILL.md: " (.getMessage ^Exception text))}
 
-          (nil? name)
+          (nil? skill-name)
           {:error (str prefix ": SKILL.md has no name")}
 
-          (not= name folder)
-          {:error (str prefix ": SKILL.md name \"" name "\" does not match its folder")}
+          (not= skill-name folder)
+          {:error (str prefix ": SKILL.md name \"" skill-name "\" does not match its folder")}
 
           :else
-          {:skill {:playbook entry :name folder :host-path (str dir)}})))))
+          {:skill {:playbook label :playbook-name name :name folder :host-path (str dir)}})))))
 
 (defn- playbook-skills
-  "Skills and errors of Playbook `entry` found at folder `path`. Skill
-   folders are the directories directly under skills/, by name; dot-folders
-   are skipped."
-  [entry path]
+  "Skills, errors and warnings of the Playbook `pb` found at folder `path`.
+   Skill folders are the directories directly under skills/, by name;
+   dot-folders are skipped. With a :filter, only the folders it names are
+   taken and checked, and a name with no folder is an error."
+  [{:keys [label] skill-filter :filter :as pb} path]
   (let [skills-dir (fs/path path "skills")
         dirs (when (fs/directory? skills-dir)
                (try
                  (->> (fs/list-dir skills-dir)
                       (filter fs/directory?)
                       (remove #(str/starts-with? (str (fs/file-name %)) "."))
-                      (sort-by #(str (fs/file-name %)))
+                      (map #(str (fs/file-name %)))
+                      sort
                       vec)
                  (catch Exception e e)))]
-    (if (instance? Exception dirs)
+    (cond
+      (instance? Exception dirs)
       {:skills []
-       :errors [(str "Playbook " entry ": cannot read " skills-dir ": "
+       :errors [(str "Playbook " label ": cannot read " skills-dir ": "
                      (.getMessage ^Exception dirs))]}
-      (let [results (map #(check-skill entry (fs/path path "skills" (str (fs/file-name %)))) dirs)]
+
+      (nil? dirs)
+      {:skills [] :errors []
+       :warnings [(str "Playbook " label " has no skills/ folder in " path "; it delivers no Skills")]}
+
+      :else
+      (let [missing (when skill-filter (remove (set dirs) skill-filter))
+            selected (if skill-filter (filter (set skill-filter) dirs) dirs)
+            results (map #(check-skill pb (fs/path path "skills" %)) selected)]
         {:skills (vec (keep :skill results))
-         :errors (vec (keep :error results))}))))
+         :errors (into (vec (keep :error results))
+                       (for [skill missing]
+                         (str "Playbook " label ": skills filter names " skill
+                              ", which is not a Skill folder under its skills/")))}))))
 
 (defn- folder-playbook
-  "Skills and errors of one folder Playbook."
-  [entry project-dir]
-  (let [path (entry-path entry project-dir)]
-    (if-not (fs/directory? path)
-      {:skills [] :errors [(str "Playbook " entry " not found: " path)]}
-      (playbook-skills entry path))))
+  "Skills, errors and warnings of one folder Playbook."
+  [{:keys [label path] :as pb}]
+  (if-not (fs/directory? path)
+    {:skills [] :errors [(str "Playbook " label " not found: " path)]}
+    (playbook-skills pb path)))
 
 (defn cache-root
   "Host folder holding one checkout per Playbook pin, as
@@ -137,47 +157,161 @@
 
 (defn- git-pin
   "Either {:url :sha} for git entry url#sha, the pin lowercased, or {:error
-   msg} when the URL is empty or the pin is not a full 40-hex commit sha."
-  [entry]
+   msg} when the URL is empty or the pin is not a full 40-hex commit sha.
+   Errors name the Playbook by `label`."
+  [entry label]
   (let [i (str/last-index-of entry "#")
         url (subs entry 0 i)
         pin (subs entry (inc i))]
     (cond
       (str/blank? url)
-      {:error (str "Playbook " entry ": no URL before #;"
+      {:error (str "Playbook " label ": no URL before #;"
                    " a git Playbook is <url>#<full commit sha>")}
 
       (not (re-matches #"[0-9a-fA-F]{40}" pin))
-      {:error (str "Playbook " entry ": pin \"" pin "\" is not a full commit sha;"
+      {:error (str "Playbook " label ": pin \"" pin "\" is not a full commit sha;"
                    " a git Playbook is held at the full 40-character commit sha")}
 
       :else
       {:url url :sha (str/lower-case pin)})))
 
 (defn- contained-skills
-  "Keep the Skills of git Playbook `entry` whose folder, symlinks followed,
-   lies inside its checkout `dir`; each other Skill becomes an error, so a
-   committed symlink cannot mount a host folder."
-  [entry dir {:keys [skills errors]}]
+  "Keep the Skills in `found` whose folder, symlinks followed, lies inside
+   the checkout `dir`; each other Skill becomes an error naming the Playbook
+   by `label`, so a committed symlink cannot mount a host folder."
+  [label dir {:keys [skills errors] :as found}]
   (let [root (str (fs/real-path dir) "/")
         inside? #(str/starts-with? (str (fs/real-path (:host-path %))) root)]
-    {:skills (filterv inside? skills)
-     :errors (into (vec errors)
-                   (for [skill skills :when (not (inside? skill))]
-                     (str "Playbook " entry ": Skill " (:name skill)
-                          " leads outside the pinned checkout")))}))
+    (assoc found
+           :skills (filterv inside? skills)
+           :errors (into (vec errors)
+                         (for [skill skills :when (not (inside? skill))]
+                           (str "Playbook " label ": Skill " (:name skill)
+                                " leads outside the pinned checkout"))))))
 
 (defn- git-playbook
-  "Skills and errors of one git Playbook from its cached checkout, or the pin
-   to fetch under :fetch when the cache lacks it."
-  [entry home]
-  (let [{:keys [url sha error]} (git-pin entry)]
-    (if error
-      {:skills [] :errors [error]}
-      (let [dir (str (fs/path (cache-root home) (url-hash url) sha))]
-        (if (fs/directory? dir)
-          (contained-skills entry dir (playbook-skills entry dir))
-          {:skills [] :errors [] :fetch [{:playbook entry :url url :sha sha :dir dir}]})))))
+  "Skills, errors and warnings of one git Playbook from its cached checkout,
+   or the pin to fetch under :fetch when the cache lacks it."
+  [{:keys [label url sha] :as pb} home]
+  (let [dir (str (fs/path (cache-root home) (url-hash url) sha))]
+    (if (fs/directory? dir)
+      (contained-skills label dir (playbook-skills pb dir))
+      {:skills [] :errors [] :fetch [{:playbook label :url url :sha sha :dir dir}]})))
+
+(def ^:private map-keys
+  "The keys a map entry may carry."
+  #{:source :ref :skills :name})
+
+(defn- entry-label
+  "How errors and warnings name the Playbook of `entry`: a string entry as
+   written, a map entry by its source, with its name when given."
+  [entry]
+  (cond
+    (map? entry) (str (:source entry) (when (string? (:name entry)) (str " (" (:name entry) ")")))
+    (string? entry) entry
+    :else (pr-str entry)))
+
+(defn- entry-spec
+  "Either {:spec string :filter names-or-nil :name name-or-nil} for a
+   Playbook entry, or {:error msg}. A map entry becomes the string it stands
+   for: source#ref with a ref, else source."
+  [entry]
+  (if (string? entry)
+    {:spec entry}
+    (let [label (entry-label entry)
+          {:keys [source ref skills name]} entry
+          unknown (when (map? entry) (sort (map clojure.core/name (remove map-keys (keys entry)))))]
+      (cond
+        (not (map? entry))
+        {:error (str "Playbook entry " label " must be a string or a map")}
+
+        (seq unknown)
+        {:error (str "Playbook " label ": unknown key " (str/join ", " unknown)
+                     "; a map entry takes source, ref, skills and name")}
+
+        (or (not (string? source)) (str/blank? source))
+        {:error (str "Playbook entry " (pr-str entry) ": source must be a non-blank string")}
+
+        (and (some? ref) (str/includes? source "#"))
+        {:error (str "Playbook " label ": source holds a # and ref is given; write the pin in one of them")}
+
+        (and (some? skills) (not (and (sequential? skills) (every? string? skills))))
+        {:error (str "Playbook " label ": skills must be a list of Skill names")}
+
+        (and (contains? entry :name) (not (and (string? name) (not (str/blank? name)))))
+        {:error (str "Playbook " label ": name must be a non-blank string")}
+
+        :else
+        {:spec (if (some? ref) (str source "#" ref) source)
+         :filter (some-> skills vec)
+         :name name}))))
+
+(defn- git-basename
+  "The repository name of a git URL: the last path segment, .git dropped."
+  [url]
+  (let [trimmed (-> url (str/replace #"/+$" "") (str/replace #"\.git$" ""))]
+    (last (str/split trimmed #"[/:]"))))
+
+(defn- playbook-of
+  "The Playbook an entry declares: its label, spec, filter, explicit :name,
+   :default-name, :kind (:folder or :git), :key (its identity for dedupe) and
+   the folder :path or git :url and :sha. Or {:error msg}."
+  [entry project-dir]
+  (let [{:keys [spec error] :as parsed} (entry-spec entry)
+        label (entry-label entry)]
+    (cond
+      error parsed
+
+      (folder-entry? spec)
+      (let [path (entry-path spec project-dir)]
+        (assoc parsed :label label :kind :folder :path path :key [:folder path]
+               :default-name (str (fs/file-name path))))
+
+      :else
+      (let [{:keys [url sha error]} (git-pin spec label)]
+        (if error
+          {:error error}
+          (assoc parsed :label label :kind :git :url url :sha sha :key [:git url sha]
+                 :default-name (git-basename url)))))))
+
+(defn- union-filters
+  "Union of two skills filters; nil (every Skill) wins."
+  [a b]
+  (when (and a b) (vec (distinct (concat a b)))))
+
+(defn- dedupe-playbooks
+  "Collapse Playbooks with the same :key into the first, unioning their
+   filters and keeping its name; a later one with another explicit name is an
+   error. Returns {:playbooks :errors}."
+  [playbooks]
+  (reduce (fn [{:keys [playbooks errors] :as acc} pb]
+            (if-let [i (first (keep-indexed #(when (= (:key %2) (:key pb)) %1) playbooks))]
+              (let [kept (nth playbooks i)
+                    kept-name (or (:name kept) (:default-name kept))]
+                (if (and (:name pb) (not= kept-name (:name pb)))
+                  (assoc acc :errors (conj errors (str "Playbook " (:label kept) " is declared twice, named "
+                                                       kept-name " and " (:name pb))))
+                  (assoc acc :playbooks (assoc playbooks i (update kept :filter union-filters (:filter pb))))))
+              (assoc acc :playbooks (conj playbooks pb))))
+          {:playbooks [] :errors []}
+          playbooks))
+
+(defn- name-errors
+  "An error for each Playbook name two Playbooks share."
+  [playbooks]
+  (for [[n group] (group-by :name playbooks)
+        :when (next group)]
+    (str "Playbooks " (str/join " and " (map :label group)) " share the name " n
+         "; give each a different name")))
+
+(defn- skill-collision-errors
+  "An error for each Skill name two Playbooks provide."
+  [skills]
+  (for [[n group] (group-by :name skills)
+        :let [labels (distinct (map :playbook group))]
+        :when (next labels)]
+    (str "Skill " n " is provided by Playbook " (str/join " and Playbook " labels)
+         "; pick one with a skills: filter")))
 
 (defn- clean-container-path
   "A container path in the form Docker compares it: . and empty segments
@@ -195,7 +329,7 @@
 
 (defn- covering-binds
   "Binds from `mounts` whose container path is ~/.agents/skills or one of
-   its ancestors, as {:source :dest}. Read the way build-mount-args reads
+   its ancestors, as {:entry :source :dest}. Read the way build-mount-args reads
    them: a missing source is skipped, and a trailing :ro or :rw option is not
    part of the container path."
   [mounts target]
@@ -205,41 +339,87 @@
         :when (fs/exists? source)
         :let [dest (clean-container-path (first (str/split (util/mount-dest source dest) #":")))]
         :when (or (= dest target) (str/starts-with? target (str dest "/")))]
-    {:source source :dest dest}))
+    {:entry m :source source :dest dest}))
 
-(defn- host-dirs
-  "The host folder under the deepest bind covering ~/.agents/skills, as
-   Docker would pick it, when that folder is missing."
+(defn- shown-host-folder
+  "{:entry :host} for the deepest bind in `mounts` covering ~/.agents/skills,
+   as Docker would pick it: the `mounts` entry and the host folder it shows
+   at ~/.agents/skills, which may not exist. Nil when no bind covers it."
   [mounts home]
   (let [target (skills-target home)]
-    (if-let [{:keys [source dest]} (last (sort-by (comp count :dest)
-                                                  (covering-binds mounts target)))]
-      (let [rel (str/replace (subs target (count dest)) #"^/+" "")
-            host (if (str/blank? rel) source (str (fs/path source rel)))]
-        (if (fs/exists? host) [] [host]))
-      [])))
+    (when-let [{:keys [entry source dest]} (last (sort-by (comp count :dest)
+                                                          (covering-binds mounts target)))]
+      (let [rel (str/replace (subs target (count dest)) #"^/+" "")]
+        {:entry entry :host (if (str/blank? rel) source (str (fs/path source rel)))}))))
+
+(defn- harness-clash-warnings
+  "A warning for each delivered Skill whose name is also a Skill folder in
+   an enabled Harness's own host skills folder; `state` says which Harnesses
+   are enabled."
+  [skills state home]
+  (for [{:keys [label skills-path]} (harness/enabled-harnesses state)
+        :when skills-path
+        {:keys [playbook name host-path]} skills
+        :let [own (str (apply fs/path home (conj skills-path name)))]
+        :when (fs/directory? own)]
+    (str "Playbook " playbook " Skill " name " (" host-path ") shares its name with "
+         label "'s own Skill " own)))
 
 (defn resolve
-  "Delivery plan for merged `config`, the project folder and the host home:
+  "Delivery plan for merged `config`, the project folder, the host home and
+   the setup `state` (nil reads as no Harness enabled):
 
-     :skills     [{:playbook entry :name folder :host-path path}], in entry order
-     :errors     messages naming the Playbook, and the Skill when one is at
-                 fault; any one stops the start
-     :host-dirs  host folders to create before the start, owned by the user
-     :fetch      [{:playbook entry :url url :sha pin :dir cache-dir}], the
-                 git pins the cache lacks, each once, for `fetch!`
+     :skills          [{:playbook label :playbook-name name :name folder
+                        :host-path path}], in entry order
+     :errors          messages naming the Playbook, and the Skill when one is
+                      at fault; any one stops the start
+     :warnings        messages to print before the start, which goes on
+     :dropped-mounts  the `mounts` entries, as written, that target exactly
+                      ~/.agents/skills and stay out of the docker argv
+     :host-dirs       host folders to create before the start, owned by the user
+     :fetch           [{:playbook label :url url :sha pin :dir cache-dir}], the
+                      git pins the cache lacks, each once, for `fetch!`
 
-   With no Skills, :host-dirs is empty. It reads the cache, never the
-   network."
-  [config project-dir home]
-  (let [results (map #(if (folder-entry? %)
-                        (folder-playbook % project-dir)
-                        (git-playbook % home))
-                     (filter string? (:playbooks config)))
-        skills (vec (mapcat :skills results))]
+   A map entry {source, ref, skills, name} means the string source#ref (or
+   source). Entries for the same Playbook (one folder, or one URL at one pin)
+   collapse into one, their skills filters unioned. With no Skills,
+   :dropped-mounts and :host-dirs are empty and only the no skills/ warning
+   applies. It reads the cache, never the network."
+  [config project-dir home state]
+  (let [entries (let [p (:playbooks config)] (if (sequential? p) p []))
+        parsed (map #(playbook-of % project-dir) entries)
+        {:keys [playbooks] dup-errors :errors} (dedupe-playbooks (vec (remove :error parsed)))
+        playbooks (mapv #(assoc % :name (or (:name %) (:default-name %))) playbooks)
+        results (map #(if (= :folder (:kind %)) (folder-playbook %) (git-playbook % home)) playbooks)
+        skills (vec (mapcat :skills results))
+        errors (vec (concat (keep :error parsed) dup-errors (name-errors playbooks)
+                            (mapcat :errors results) (skill-collision-errors skills)))
+        target (skills-target home)
+        mounts (:mounts config)
+        dropped (if (seq skills)
+                  (vec (distinct (for [{:keys [entry dest]} (covering-binds mounts target)
+                                       :when (= dest target)]
+                                   entry)))
+                  [])
+        kept (remove (set dropped) mounts)
+        shown (when (seq skills) (shown-host-folder kept home))
+        folders (set (keep #(when (= :folder (:kind %)) (:path %)) playbooks))]
     {:skills skills
-     :errors (vec (mapcat :errors results))
-     :host-dirs (if (seq skills) (host-dirs (:mounts config) home) [])
+     :errors errors
+     :warnings (vec (concat
+                     (mapcat :warnings results)
+                     (for [m dropped]
+                       (str "mounts entry " m " is left out: aishell owns ~/.agents/skills while"
+                            " Playbooks deliver Skills; declare the folder that holds them under"
+                            " skills/ as a Playbook to keep those Skills"))
+                     (when-let [{:keys [entry host]} shown]
+                       (when (and (fs/directory? host)
+                                  (not (folders (str (fs/normalize (fs/parent host))))))
+                         [(str "mounts entry " entry ": " host " is hidden by Playbooks;"
+                               " declare " (fs/parent host) " as a Playbook to keep those Skills")]))
+                     (harness-clash-warnings skills state home)))
+     :dropped-mounts dropped
+     :host-dirs (if-let [{:keys [host]} shown] (if (fs/exists? host) [] [host]) [])
      :fetch (->> (mapcat :fetch results)
                  (reduce (fn [acc pin] (if (some #(= (:dir pin) (:dir %)) acc) acc (conj acc pin))) []))}))
 
@@ -372,13 +552,13 @@
   "The delivery plan after fetching: `resolve`, then, when it has no errors,
    `fetch!` the pins it lacks (calling `on-fetch` with each) and `resolve`
    again. A failed fetch comes back as the plan's only error."
-  [config project-dir home on-fetch]
-  (let [plan (resolve config project-dir home)]
+  [config project-dir home state on-fetch]
+  (let [plan (resolve config project-dir home state)]
     (if (or (seq (:errors plan)) (empty? (:fetch plan)))
       plan
       (if-let [{:keys [error]} (fetch! (:fetch plan) on-fetch)]
         (assoc plan :errors [error])
-        (resolve config project-dir home)))))
+        (resolve config project-dir home state)))))
 
 (defn claude-add-dir
   "The folder Claude Code gets with --add-dir for `plan`, or nil when the

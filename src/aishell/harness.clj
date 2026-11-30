@@ -4,8 +4,8 @@
 
    A descriptor is pure data, with no functions. It records one Harness's identity,
    canonical label, state and version keys, capabilities, install source,
-   config paths, passthrough environment variables and fixed runtime
-   environment policy. Capabilities are presence-based: no `:alias` key means
+   config paths, own skills folder, passthrough environment variables and
+   fixed runtime environment policy. Capabilities are presence-based: no `:alias` key means
    no shell alias, no `:config-paths` means nothing to mount.
 
    The rest of this namespace derives from the registry (lookups, setup flag
@@ -34,6 +34,9 @@
 ;;                             {arch} placeholder), :binary, :tag-prefix and
 ;;                             :checksums (ADR 0009)
 ;;   :config-paths             [{:path [".claude"] :type :dir|:file} …], home-relative
+;;   :skills-path              the harness's own host skills folder, home-relative,
+;;                             as path components; a Playbook Skill of the same
+;;                             name there gets a warning
 ;;   :credentials-file-env     env var naming a host credentials file to mount
 ;;                             read-only; absent when the harness has none
 ;;   :env-passthrough          host env vars forwarded when set, in declared order
@@ -57,6 +60,7 @@
     :install {:kind :npm :package "@anthropic-ai/claude-code"}
     :config-paths [{:path [".claude"] :type :dir}
                    {:path [".claude.json"] :type :file}]
+    :skills-path [".claude" "skills"]
     :env-passthrough ["ANTHROPIC_API_KEY"]
     :runtime-env {"DISABLE_AUTOUPDATER" "1"}}
 
@@ -69,6 +73,7 @@
     :install {:kind :npm :package "@opencode/cli"}
     :config-paths [{:path [".config" "opencode"] :type :dir}
                    {:path [".local" "share" "opencode"] :type :dir}]
+    :skills-path [".config" "opencode" "skills"]
     :env-passthrough ["OPENAI_API_KEY" "ANTHROPIC_API_KEY" "GROQ_API_KEY"
                       "OPENCODE_API_KEY" "AZURE_OPENAI_API_KEY" "AZURE_OPENAI_ENDPOINT"]}
 
@@ -81,6 +86,7 @@
     :alias {:always? true}
     :install {:kind :npm :package "@openai/codex"}
     :config-paths [{:path [".codex"] :type :dir}]
+    :skills-path [".codex" "skills"]
     :env-passthrough ["OPENAI_API_KEY" "CODEX_API_KEY"]}
 
    {:id :copilot
@@ -91,6 +97,7 @@
     :alias {:always? true}
     :install {:kind :npm :package "@github/copilot"}
     :config-paths [{:path [".copilot"] :type :dir}]
+    :skills-path [".copilot" "skills"]
     :env-passthrough ["COPILOT_GITHUB_TOKEN" "COPILOT_GH_HOST"]
     :runtime-env {"COPILOT_AUTO_UPDATE" "false"}}
 
@@ -102,6 +109,7 @@
     :alias {:always? false}
     :install {:kind :npm :package "@google/gemini-cli"}
     :config-paths [{:path [".gemini"] :type :dir}]
+    :skills-path [".gemini" "skills"]
     :credentials-file-env "GOOGLE_APPLICATION_CREDENTIALS"
     :env-passthrough ["GEMINI_API_KEY" "GOOGLE_API_KEY" "GOOGLE_CLOUD_PROJECT"
                       "GOOGLE_CLOUD_LOCATION" "GOOGLE_APPLICATION_CREDENTIALS"]}
@@ -114,6 +122,7 @@
     :alias {:always? false}
     :install {:kind :npm :package "@earendil-works/pi-coding-agent"}
     :config-paths [{:path [".pi"] :type :dir}]
+    :skills-path [".pi" "agent" "skills"]
     :env-passthrough ["PI_CODING_AGENT_DIR"]
     :runtime-env {"PI_SKIP_VERSION_CHECK" "true"}}
 
@@ -130,11 +139,17 @@
               :tag-prefix "v"
               :checksums "SHA256SUMS.txt"}
     :config-paths [{:path [".omp"] :type :dir}]
+    :skills-path [".omp" "agent" "skills"]
     ;; Leaves out PI_CODING_AGENT_DIR and PI_CONFIG_DIR: omp reads pi's names,
     ;; so a host value meant for pi would redirect omp's config.
     :env-passthrough ["OMP_PROFILE" "ANTHROPIC_API_KEY" "OPENAI_API_KEY"
                       "GEMINI_API_KEY" "OPENROUTER_API_KEY" "GROQ_API_KEY"
                       "XAI_API_KEY" "MISTRAL_API_KEY" "DEEPSEEK_API_KEY"]}])
+
+(defn enabled-harnesses
+  "The descriptors whose setup-state flag is on in `state`, in registry order."
+  [state]
+  (filter #(get state (:state-key %)) registry))
 
 (defn descriptor
   "The descriptor for `id`, or nil when the registry has no such harness."

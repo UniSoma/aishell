@@ -1,35 +1,36 @@
 ---
 id: aix-01m8q49a95e8
 title: Map entries, filters, names, collisions and warnings
-status: open
+status: closed
 type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:01.405324973Z'
-updated: '2026-11-30T23:29:36.275884179Z'
+updated: '2026-11-30T23:45:45.341402249Z'
+closed: '2026-11-30T23:45:45.341402249Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
 - settled
 acceptance:
 - title: Map form with source, ref, skills and name is accepted; unknown keys are refused
-  done: false
+  done: true
 - title: A filter naming a missing Skill stops the start
-  done: false
+  done: true
 - title: Duplicate Playbook names stop the start; names default to the folder or repo basename
-  done: false
+  done: true
 - title: Exact duplicates collapse and union their filters
-  done: false
+  done: true
 - title: Two Playbooks providing the same Skill name stop the start naming both
-  done: false
+  done: true
 - title: Hidden host ~/.agents mount and Harness-native name clash each produce a warning
-  done: false
+  done: true
 - title: CONFIGURATION.md documents the map form, filters, names, collisions and warnings
-  done: false
+  done: true
 - title: While the plan has Skills, a mounts entry whose container target is exactly ~/.agents/skills is dropped from the docker argv and the start prints a warning naming it
-  done: false
+  done: true
 - title: A Playbook folder with no skills/ folder prints a warning naming the Playbook and the start continues
-  done: false
+  done: true
 deps:
 - aix-01m8q4996myy
 ---
@@ -91,3 +92,13 @@ Implementation (assumed):
 - Depth: no new module or seam. `resolve` stays the one deep function; the new rules are private helpers behind it, and the plan gains two keys its one caller reads. `:skills-path` is registry data, the registry's documented home for harness-dependent behavior. Locality: `playbook.clj` is 387 lines and holds one concept, Playbooks; this slice keeps it under 1000. The state argument is input data, not a mode flag.
 - No door sweep: the slice adds no access or ingress rule. Its refusals are validation of the user's own config, which the epic treats as trusted (story 52), and no new value builds a host path, cache path or git argv: a map entry is rewritten to the string form, whose pin and path rules the earlier slices already swept; `skills` names only select among existing folders; `name` is compared, not used in a path.
 - No third-party workaround and no bound on a derived quantity.
+
+## Notes
+
+**2026-11-30T23:45:45.099142664Z**
+
+Proposed amendment (land, 2026-11-30): code kept to the Decisions except where they could not be read without a new design; wording to follow. (1) "whose ref is given on a folder-looking source, is an error" is not implemented: no rule in the code tells a folder from a local git URL (git accepts local paths), so {source, ref} always means source#ref and a bad pair fails at the pin check or the fetch. Proposed: drop that clause. (2) Each :skills item carries the Playbook name as :playbook-name, since :name already holds the Skill name; aix-01m8q49ap7bd and aix-01m8q49bef2s read :playbook-name. (3) A later duplicate whose explicit name differs from the first entry's name (explicit or default) is an error naming both; same name collapses.
+
+**2026-11-30T23:45:45.341402249Z**
+
+Playbook map entries {source, ref, skills, name}, skills filters, Playbook names, collapse of entries for one Playbook, Skill-name collisions, and warnings (no skills/, exact ~/.agents/skills mount left out, hidden host ~/.agents/skills, Harness-native Skill clash); docs and CHANGELOG.

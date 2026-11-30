@@ -350,7 +350,7 @@ Each namespace handles one concern:
 |-----------|----------------|---------------|
 | `aishell.cli` | Command-line interface | Argument parsing, command dispatch, help text |
 | `aishell.config` | Configuration loading | YAML parsing, global+project merge, validation |
-| `aishell.playbook` | Playbook delivery plan | `resolve`: the Skills to mount in `~/.agents/skills`, layout errors, host folders to create under a covering bind, git pins the cache lacks; `fetch!`: fills the cache under `~/.aishell/cache/playbooks/` on the host; `prepare!`: resolve, fetch, resolve again ([ADR 0014](adr/0014-playbooks-pinned-by-sha-and-delivered-through-agents-skills.md)) |
+| `aishell.playbook` | Playbook delivery plan | `resolve`: reads map entries, `skills` filters, names and duplicates into the Skills to mount in `~/.agents/skills`, the errors and warnings, the `mounts` entries to leave out, host folders to create under a covering bind, git pins the cache lacks; `fetch!`: fills the cache under `~/.aishell/cache/playbooks/` on the host; `prepare!`: resolve, fetch, resolve again ([ADR 0014](adr/0014-playbooks-pinned-by-sha-and-delivered-through-agents-skills.md)) |
 | `aishell.run` | Container orchestration | Harness routing, security checks, `docker run` exec |
 | `aishell.state` | Build state persistence | Read/write `~/.aishell/state.edn` |
 | `aishell.output` | Terminal formatting | Colored output, error handling |

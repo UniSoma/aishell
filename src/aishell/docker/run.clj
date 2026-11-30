@@ -549,11 +549,6 @@
                                 user-entries)]
       (into (into base overlays) user-overlays))))
 
-(defn- enabled-harnesses
-  "Return the harness descriptors whose setup-state flag is on, in registry order."
-  [state]
-  (filter #(get state (:state-key %)) harness/registry))
-
 (defn- build-harness-config-mounts
   "Build mount args for harness config directories and files.
    Only mounts entries for enabled harnesses that exist on host, in registry
@@ -568,7 +563,7 @@
         container-home "/home/developer"
         project-isolation? (and (:with-claude state)
                                 (= :project (cfg/resolve-claude-isolation config)))
-        config-entries (cond->> (->> (enabled-harnesses state)
+        config-entries (cond->> (->> (harness/enabled-harnesses state)
                                      (mapcat :config-paths)
                                      (map :path)
                                      distinct)
@@ -611,7 +606,7 @@
   "Build -e flags for API keys required by enabled harnesses, in registry
    order. Keys unset on the host are skipped."
   [state]
-  (let [enabled-keys (->> (enabled-harnesses state)
+  (let [enabled-keys (->> (harness/enabled-harnesses state)
                           (mapcat :env-passthrough)
                           distinct)]
     (->> enabled-keys
@@ -626,7 +621,7 @@
   (into []
         (comp (mapcat :runtime-env)
               (mapcat (fn [[var value]] ["-e" (str var "=" value)])))
-        (enabled-harnesses state)))
+        (harness/enabled-harnesses state)))
 
 (def ^:private harness-credential-files
   "Setup-state flag -> env var naming a host credentials file the harness reads.
@@ -670,7 +665,7 @@
    directory. Empty otherwise."
   [plan state]
   (if-let [dir (playbook/claude-add-dir plan)]
-    (if (some :add-dir-flag (enabled-harnesses state))
+    (if (some :add-dir-flag (harness/enabled-harnesses state))
       ["-e" (str "AISHELL_CLAUDE_ADD_DIR=" dir)]
       [])
     []))
@@ -696,17 +691,20 @@
 (defn- build-docker-args-internal
   "Build the docker run argument vector shared by build-docker-args and
    build-docker-args-for-exec. Exits through output/error on a refused entry,
-   a Playbook entry or layout error, a Playbook pin it cannot fetch or a host
-   folder it cannot create. Fetches missing Playbook pins into the cache and creates the
-   Playbook plan's missing host folders before building."
+   an error in the Playbook plan, a Playbook pin it cannot fetch or a host
+   folder it cannot create. Fetches missing Playbook pins into the cache, prints
+   the Playbook plan's warnings and creates its missing host folders before
+   building, and leaves out the `mounts` entries the plan drops."
   [{:keys [project-dir image-tag config state git-identity skip-pre-start skip-interactive container-name tty-flags harness-volume-name unsafe-docker-args]}]
   ;; Refuse before anything below creates host config paths
   (validation/check-refused-entries! (refused-entries config) unsafe-docker-args)
   (let [home (util/get-home)
-        plan (playbook/prepare! config project-dir home report-fetch)
+        plan (playbook/prepare! config project-dir home state report-fetch)
         _ (when-let [error (first (:errors plan))]
             (output/error error))
+        _ (run! output/warn (:warnings plan))
         _ (ensure-playbook-host-dirs! plan)
+        mounts (seq (remove (set (:dropped-mounts plan)) (:mounts config)))
         security-args (build-security-args (cfg/resolve-security-profile config))
         uid (get-uid)
         gid (get-gid)
@@ -764,9 +762,9 @@
         (cond-> (not skip-interactive)
           (into (build-harness-alias-env-args config state (playbook/claude-add-dir plan))))
 
-        ;; Config: mounts
-        (cond-> (:mounts config)
-          (into (build-mount-args (:mounts config))))
+        ;; Config: mounts, less those the Playbook plan leaves out
+        (cond-> mounts
+          (into (build-mount-args mounts)))
 
         ;; Playbook Skills: after mounts, so they sit over a host ~/.agents
         (into (build-playbook-args plan home))
