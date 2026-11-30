@@ -52,10 +52,12 @@ read-only bind, Docker cannot create it and the start fails.
   keeps editing those Skills from inside the Sandbox possible.
 - When the plan has Skills and a `mounts` entry binds a host folder that
   covers `~/.agents/skills` but lacks it, aishell creates the missing folders
-  there before the start, owned by the user. This is the one write Playbooks
-  make on the host. It replaces the root-owned folders Docker would make, and
-  it lets a read-only bind start. aishell leaves the folders in place
-  afterwards.
+  there before the start, owned by the user. It replaces the root-owned folders
+  Docker would make, and it lets a read-only bind start. aishell leaves the
+  folders in place afterwards. The other write Playbooks make on the host is
+  the **Playbook cache** under `~/.aishell/cache/playbooks/`, which a start
+  fills on the host with the user's own git and credentials, outside the
+  Sandbox's Network mode.
 - Because the owned folder is built at start, a Skill created during a session
   is visible only after a link is made by hand (`ln -s`) or after the next
   start. A linked Skill skips validation until that next start, which can

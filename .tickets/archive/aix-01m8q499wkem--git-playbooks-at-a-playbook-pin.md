@@ -6,7 +6,7 @@ type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:01.003388252Z'
-updated: '2026-11-30T23:25:21.990220954Z'
+updated: '2026-11-30T23:51:52.531488042Z'
 closed: '2026-11-30T23:25:21.990220954Z'
 parent: aix-01m8q3rdwhj4
 tags:
@@ -55,7 +55,7 @@ Tests use local `file://` repos built in the test; no network, no Docker.
 Carried from the epic (aix-01m8q3rdwhj4) and the first slice (aix-01m8q4996myy):
 
 - `aishell.playbook` owns every Playbook rule; `resolve` reads the filesystem and the cache, never the network, and returns data. `fetch!` fills the cache for the pins the plan reports as uncached.
-- Start order: resolve, refuse on errors, fetch missing pins (refuse on failure), resolve again, build the argv. It runs inside `build-docker-args-internal` (`aishell.docker.run`), which every start path shares, so run, exec and vscode fetch and refuse alike. `run.clj`'s second `resolve` (for `--add-dir`) runs after the builder and finds the pins cached.
+- Start order: resolve, refuse on errors, fetch missing pins (refuse on failure), resolve again, build the argv. The first four steps live in `aishell.playbook/prepare!`, called once from `build-docker-args-internal` (`aishell.docker.run`), which every start path shares, so run, exec and vscode fetch and refuse alike (amended 2026-11-30T23:51Z, user approved). `run.clj`'s second `resolve` (for `--add-dir`) runs after the builder and finds the pins cached.
 - Every Skill mount stays read-only; writable Playbooks are aix-01m8q49ap7bd and never apply to git entries.
 
 Implementation (assumed):
@@ -68,8 +68,9 @@ Implementation (assumed):
 - `fetch!` takes the plan's `:fetch` list and returns nil, or the first failure as `{:playbook :error}` with git's stderr; the builder stops on it through `output/error` naming the Playbook. It stops at the first failure; pins fetched before it stay cached.
 - Each fetch works in a fresh temp folder beside the target (`<url-hash>/.tmp-<random>`): `git init`, `git fetch --depth 1 -- <url> <sha>`, `git checkout --detach FETCH_HEAD`; on any failure of those, the temp folder is emptied and `git clone --no-checkout -- <url> <tmp>` then `git -C <tmp> checkout --detach <sha>` follow. `git rev-parse HEAD` must equal the pin, else the fetch fails with both shas named. Then `.git` is deleted and the temp folder is renamed to `<sha>`. The temp folder is removed on every failure.
 - `--` precedes the URL in every git call, so an entry that starts with `-` cannot pass git an option. The sha is hex-checked before any git call.
-- Two starts fetching the same pin at once: each fetches into its own temp folder; the one whose rename finds `<sha>` already present deletes its own copy and goes on with the cached one.
-- git runs through `babashka.process` with the user's environment, stdin inherited and stdout/stderr captured; git's own credential and ssh prompts use the terminal as they do for the user's git. No aishell timeout wraps git.
+- A git Playbook's Skill folder that is a symlink leading outside the checkout is a layout error naming the Skill, so `resolve` can only mount the tree checked out at the declared sha (amended 2026-11-30T23:51Z, user approved).
+- Two starts fetching the same pin at once: each fetches into its own temp folder and places it with `Files/move`, which fails when `<sha>` already exists; the loser deletes its own copy and goes on with the cached one, so no second copy lands inside the first. `:fetch` is unique by cache folder (amended 2026-11-30T23:51Z, user approved).
+- git runs through `babashka.process` with the user's environment minus the variables that relocate a repository (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the like), so a `GIT_DIR` set by a hook cannot redirect a fetch; credential and ssh variables pass (amended 2026-11-30T23:51Z, user approved). stdin is inherited and stdout/stderr captured; git's own credential and ssh prompts use the terminal as they do for the user's git. No aishell timeout wraps git.
 - One stderr line per fetched pin, `Fetching Playbook <entry>`, outside verbose mode, since a fetch can take time; silent in JSON mode like `output/warn`. A cached pin prints nothing.
 - `folder-entry?`'s docstring loses its pointer to this ticket; `anchor-global-entries` already leaves `#` entries as written.
 - Tests: `aishell.playbook` through `resolve` and `fetch!` with `file://` repos built in a temp folder by the test (git in the sandbox, no network): an uncached pin is fetched and its Skills appear in the second plan; a cached pin is reused after the source repo is deleted; an unknown sha fails naming the Playbook and git's error after both attempts ran; a fetch whose direct step fails falls back to the clone and succeeds (the direct step is failed with `with-redefs`, because a local `file://` server under protocol v2 serves any sha: measured with git 2.47.3, a non-tip sha was fetched directly even with `uploadpack.hideRefs` set, and refused only under `protocol.version=0`); a commit mismatch fails the verification (stubbed `rev-parse`). `run_playbook_test.clj` sends a git entry through `build-docker-args` (mounts appear) and an invalid pin through `build-docker-args-for-exec` (refused). Runtime checks stub host-env; no test prints the docker argv or the environment.
@@ -94,3 +95,7 @@ Proposed amendment (land, 2026-11-30): review fixes kept to the Decisions as wri
 **2026-11-30T23:25:21.990220954Z**
 
 Git Playbooks at a pin: url#<full sha> entries are fetched on the host into ~/.aishell/cache/playbooks/<url-hash>/<sha>/ (direct sha fetch, full-clone fallback, commit verified, atomic placement), reused offline, and delivered like folder Playbooks; non-sha pins and unfetchable pins stop every start path; docs and CHANGELOG.
+
+**2026-11-30T23:51:52.531488042Z**
+
+2026-11-30T23:51Z: the user confirmed the four amendment notes (GIT_DIR-style variables stripped, symlink escape is a layout error, prepare! start order, no double cache copy): "4. yes"

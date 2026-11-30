@@ -6,7 +6,7 @@ type: epic
 priority: 2
 mode: afk
 created: '2026-11-30T20:53:48.049339715Z'
-updated: '2026-11-30T23:18:42.288674123Z'
+updated: '2026-11-30T23:51:53.018662507Z'
 tags:
 - ready-for-agent
 acceptance:
@@ -138,3 +138,9 @@ See ADR 0014 for why pins are shas only and why aishell owns `~/.agents/skills`.
 - ADR 0014 records the sha-only pin and the aishell-owned `~/.agents/skills`.
 - The Harness skill-discovery research is attached to this ticket as a document.
 - Agents must keep `SKILL.md` `name` equal to the folder name; that is the only naming that works in every Harness.
+
+## Notes
+
+**2026-11-30T23:51:53.018662507Z**
+
+2026-11-30T23:51Z: the user chose to rename the map key ref to pin ("1. (b)"); done in a follow-up commit after aix-01m8q49bph3x lands.

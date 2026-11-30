@@ -6,7 +6,7 @@ type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:01.405324973Z'
-updated: '2026-11-30T23:45:45.341402249Z'
+updated: '2026-11-30T23:51:52.875249946Z'
 closed: '2026-11-30T23:45:45.341402249Z'
 parent: aix-01m8q3rdwhj4
 tags:
@@ -74,13 +74,13 @@ Carried from the epic (aix-01m8q3rdwhj4) and the earlier slices:
 
 Implementation (assumed):
 
-- A map entry becomes the string it stands for before any other rule runs: with `ref`, `source#ref`; without, `source`. A map whose `source` is missing, blank or not a string, whose `source` already holds a `#` while `ref` is given, or whose `ref` is given on a folder-looking source, is an error naming the entry. The pin rules of the git slice then apply to `ref` unchanged. An entry that is neither a string nor a map (number, list, null) is an error, per the epic's "invalid entry".
+- A map entry becomes the string it stands for before any other rule runs: with `ref`, `source#ref`; without, `source`. A map whose `source` is missing, blank or not a string, or whose `source` already holds a `#` while `ref` is given, is an error naming the entry. `{source, ref}` always means `source#ref`: no rule tells a folder from a local git URL, so a bad pair fails at the pin check or the fetch (amended 2026-11-30T23:51Z, user approved). The pin rules of the git slice then apply to `ref` unchanged. An entry that is neither a string nor a map (number, list, null) is an error, per the epic's "invalid entry".
 - `anchor-global-entries` anchors a global map entry's relative folder `source` against `~/.aishell` as it does a string entry.
 - `skills` must be a list of strings and `name` a non-blank string, else an error naming the entry. `skills: []` takes no Skills. Name characters are not checked here; aix-01m8q49ap7bd builds paths from names and checks them.
 - A filter matches Skill folder names (directories directly under `skills/`, dot-folders skipped). Only selected Skill folders get the layout checks; an unselected broken Skill does not stop the start. For an uncached git pin the filter is checked on the second `resolve`, after the fetch.
 - Default name: a folder Playbook's resolved absolute path's basename (`~/.agents` gives `.agents`); a git Playbook's URL with any trailing `/` and `.git` removed, then the part after the last `/` or `:` (`git@host:team/playbook.git` gives `playbook`). Names compare exactly, after dedupe. Two pins of one repository with default names therefore stop on the duplicate name until one is named.
-- Duplicate identity: a folder Playbook by its resolved absolute path; a git Playbook by URL as written plus lowercased pin, the same key as the cache. The first entry's position, `name` and spelling are kept; a later duplicate with a different explicit `name` is a duplicate-name error, not a collapse. Union of filters: nil when either filter is nil, else the distinct names in first-seen order.
-- Plan shape: `resolve` adds `:warnings` (strings, in rule order) and `:dropped-mounts` (the `mounts` entries as written whose cleaned container target is exactly `~/.agents/skills`, read as `covering-binds` reads them, empty without Skills). `:host-dirs` is computed over the mounts that remain. Each `:skills` item keeps its `:playbook` entry and gains the Playbook `:name`.
+- Duplicate identity: a folder Playbook by its resolved absolute path; a git Playbook by URL as written plus lowercased pin, the same key as the cache. The first entry's position, `name` and spelling are kept; a later duplicate whose explicit `name` differs from the first entry's name (explicit or default) is a duplicate-name error naming both, not a collapse; one with the same name collapses (amended 2026-11-30T23:51Z, user approved). Union of filters: nil when either filter is nil, else the distinct names in first-seen order.
+- Plan shape: `resolve` adds `:warnings` (strings, in rule order) and `:dropped-mounts` (the `mounts` entries as written whose cleaned container target is exactly `~/.agents/skills`, read as `covering-binds` reads them, empty without Skills). `:host-dirs` is computed over the mounts that remain. Each `:skills` item keeps its `:playbook` entry and gains the Playbook name as `:playbook-name`, since `:name` already holds the Skill name (amended 2026-11-30T23:51Z, user approved).
 - `build-docker-args-internal` removes `:dropped-mounts` from `(:mounts config)` before `build-mount-args`, and prints each plan warning with `output/warn` after the plan has no errors and before the argv is built. A mount target below `~/.agents/skills` (deeper than exact) is left as it is.
 - Hidden-mount warning: for the deepest bind covering `~/.agents/skills` among the remaining mounts, the host folder Docker would show there must exist and its parent must not equal any declared folder Playbook's resolved path; a missing folder (the one `:host-dirs` creates) gives no warning. A dropped exact-target entry gets only its drop warning, which names the entry. Results over the set: `~/.agents` mounted and `~/.agents` declared, no warning; `~/.agents` mounted, not declared, `~/.agents/skills` present, warning; the whole home mounted at `~`, same reading; `~/.agents` mounted with no `skills` folder, no warning.
 - Harness-native clash: each harness descriptor gains `:skills-path`, home-relative, beside `:config-paths`: Claude Code `.claude/skills`, OpenCode `.config/opencode/skills`, Codex CLI `.codex/skills`, GitHub Copilot CLI `.copilot/skills`, Gemini CLI `.gemini/skills`, Pi `.pi/agent/skills`, omp `.omp/agent/skills` (from the epic's Harness skill discovery document; omp's path confirmed in its `discovery/builtin.ts`, "User-level scan from ~/.omp/agent/skills/"). Only each Harness's own folder counts, not the other tools' folders it also reads. For each enabled Harness and each delivered Skill, a host `<home>/<skills-path>/<name>` that exists gives one warning naming the Playbook Skill's host path and that path. Two enabled Harnesses with a clash give two warnings.
@@ -102,3 +102,11 @@ Proposed amendment (land, 2026-11-30): code kept to the Decisions except where t
 **2026-11-30T23:45:45.341402249Z**
 
 Playbook map entries {source, ref, skills, name}, skills filters, Playbook names, collapse of entries for one Playbook, Skill-name collisions, and warnings (no skills/, exact ~/.agents/skills mount left out, hidden host ~/.agents/skills, Harness-native Skill clash); docs and CHANGELOG.
+
+**2026-11-30T23:51:52.734704719Z**
+
+2026-11-30T23:51Z: the user confirmed the three amendment notes (ref-on-folder-source clause dropped, Skill items carry :playbook-name, a later duplicate with a differing explicit name is an error): "4. yes"
+
+**2026-11-30T23:51:52.875249946Z**
+
+2026-11-30T23:51Z: the user chose to rename the map key ref to pin ("1. (b)"); done in a follow-up commit after aix-01m8q49bph3x lands.

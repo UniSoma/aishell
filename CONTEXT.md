@@ -9,7 +9,7 @@ An AI coding CLI (Claude Code, OpenCode, Codex, Gemini, GitHub Copilot CLI, pi, 
 _Avoid_: agent, tool, AI; pi (for omp)
 
 **Harness descriptor**:
-The pure-data record of one Harness's facts: identity, canonical label, state and version keys, capabilities (subcommand, launch command, shell alias), install source, config paths, passthrough environment variables, and fixed runtime environment policy.
+The pure-data record of one Harness's facts: identity, canonical label, state and version keys, capabilities (subcommand, launch command, shell alias), install source, config paths, its own skills folder, passthrough environment variables, and fixed runtime environment policy.
 _Avoid_: harness config, harness entry
 
 **Harness registry**:
@@ -118,7 +118,7 @@ The OCI runtime Docker starts a Sandbox with — `runc` (default) or `runsc` (gV
 _Avoid_: backend, engine, isolation level
 
 **Playbook**:
-A versioned source of artifacts a project or user declares in config so they appear in every **Sandbox**: a git repository held at a **Playbook pin**, or a local folder taken as it stands. Skills are the first artifact kind; later kinds join Skill as siblings, not as new kinds of Playbook.
+A versioned source of artifacts a project or user declares in config so they appear in every **Sandbox**: a git repository held at a **Playbook pin**, or a local folder taken as it stands. Each Playbook has a name of its own among a Sandbox's Playbooks, its folder's or repository's unless config gives another. Skills are the first artifact kind; later kinds join Skill as siblings, not as new kinds of Playbook.
 _Avoid_: skill pack, bundle, library, repo (a Playbook may be a folder)
 
 **Skill**:
@@ -128,3 +128,7 @@ _Avoid_: plugin, command, prompt
 **Playbook pin**:
 The full commit sha a git **Playbook** is held at. Never a tag, branch or short sha: a pin cannot move, so a Playbook's content changes only when someone edits the pin.
 _Avoid_: version, ref, tag
+
+**Playbook cache**:
+The host store holding one checkout of each **Playbook pin** a start has fetched, so a cached pin is delivered again without the network.
+_Avoid_: pin cache, host cache, cache (unqualified)
