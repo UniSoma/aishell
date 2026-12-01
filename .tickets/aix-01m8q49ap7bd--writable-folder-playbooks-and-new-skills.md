@@ -1,12 +1,12 @@
 ---
 id: aix-01m8q49ap7bd
 title: Writable folder Playbooks and new Skills
-status: in_progress
+status: open
 type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:01.822572628Z'
-updated: '2026-12-01T00:55:17.499003097Z'
+updated: '2026-12-01T01:10:33.857348488Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
@@ -92,3 +92,7 @@ Set aside (land, 2026-12-01): the work is saved in wip/land/land-aix-01m8q49ap7b
 **2026-12-01T00:22:59.492915946Z**
 
 amendment stop on: writable: true mounts each Skill read-write; on a git Playbook it is refused
+
+**2026-12-01T01:10:33.857348488Z**
+
+2026-12-01T01:10Z: status reset to open by the coordinator to resume the set-aside land through refine --auto
