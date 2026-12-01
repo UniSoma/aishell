@@ -6,7 +6,7 @@ type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:02.857363293Z'
-updated: '2026-12-01T00:06:31.085135193Z'
+updated: '2026-12-01T00:55:25.701735498Z'
 closed: '2026-12-01T00:06:31.085135193Z'
 parent: aix-01m8q3rdwhj4
 tags:
@@ -63,6 +63,7 @@ Implementation (assumed):
 - Running Sandboxes' mounts: a new function in the `aishell.docker` namespaces returns the mount sources of every running container (`docker ps -q`, then `docker inspect --format` over `.Mounts` `.Source`), all containers rather than only aishell ones, which can only spare more. With no `docker` binary or no running daemon (`docker-available?` / `docker-running?`) it returns no sources, since no Sandbox can run. Any other failure of `docker ps` or `docker inspect` stops `prune` with an error before anything is listed, because the epic's "never removes a pin a running Sandbox has mounted" cannot be kept without the read.
 - `prune-candidates` (in `aishell.playbook`) takes the home, now, the declared pin folders, the mount sources and `all?`, lists `<cache>/<url-hash>/<sha>` folders (names starting with `.` skipped, so a fetch's `.tmp-` folder and a prune's own folders are never touched), and returns `[{:dir :last-used}]`, oldest first. A pin is spared when it is declared, or when it is a mount source or an ancestor of one (Skill mounts are `<pin>/skills/<name>`), compared both as written and with `fs/real-path` when it resolves. Without `all?`, a pin is a candidate only when its last use is more than 30 × 24 hours before now.
 - Removal: each candidate's last-use time is read again just before removal and the pin is skipped when it changed since listing (a start used it meanwhile). It is then renamed within its `<url-hash>` folder to `.prune-<sha>-<random>` and that folder deleted, so a pin folder is either whole or absent and `resolve` never reads a half-deleted checkout. A pin already gone (a second prune) is skipped silently. An `<url-hash>` folder left empty is removed. A failure names the pin and the error on stderr, the rest go on, and the command exits 1 when any failed.
+- Prune output (amended 2026-12-01T00:54Z, user approved: "All as recommended."): each candidate line reads `  - <url-hash>/<sha>  last used <yyyy-mm-dd>`, with volumes prune's `  - ` prefix; a pin skipped because a start used it since listing prints `Skipping <url-hash>/<sha> (used since it was listed)`; `pin-label`, which names a pin `<url-hash>/<sha>`, lives in `aishell.playbook`, which owns the cache layout. This supersedes the candidate-line shape in the next line.
 - CLI output and flags: no candidates prints "No Playbook pins to prune."; otherwise "The following Playbook pins will be removed:" then one line per pin, `<url-hash>/<sha>  last used <yyyy-mm-dd>` (the cache keeps no URL), then the prompt "Remove these pins? (y/n)" through the existing `prompt-yn`, then "Removed <url-hash>/<sha>" per pin and "Prune complete.". `--yes`/`-y` skips the prompt, as `volumes prune` does; `--all` is a boolean in the same spec. Neither command needs setup state; `--json` stays unsupported for them.
 - Dispatch: `"playbooks"` joins `output/non-harness-commands` (so `--unsafe`, `--name`, `--base-image` and `--unsafe-docker-args` before it are refused like for `volumes`) and `do-dispatch*` routes it to `handle-playbooks`; an unknown subcommand errors with "Valid subcommands: pin, prune". The top-level help gains a `playbooks` line after `volumes`.
 - Docs: CONFIGURATION.md's `playbooks` section gains a paragraph on both commands (pin's output and its tag-before-branch rule, the stamp, the 30-day rule, what is spared, `--all`, `--yes`); its "Git Playbooks and the cache" paragraph points at `prune`. README and HARNESSES.md are not touched. One CHANGELOG entry.
@@ -70,6 +71,7 @@ Implementation (assumed):
 - Depth: `aishell.playbook` gains `pin`, `prune-candidates`, a removal function and a stamp function, each the one entry for a rule the epic places there; the selection is a pure function over data plus a cache listing, so the CLI's Docker and prompt stay outside. The Docker read is one function next to the other `docker ps`/`inspect` readers. `playbook.clj` is about 570 lines and stays under 1000 with this slice. `all?` is a selection input, not a mode that changes the caller's path.
 - No door sweep: the slice adds no access or ingress rule. `prune` deletes only folders it lists under the cache root, never a path built from user input; `pin`'s only untrusted-looking inputs are the user's own URL and ref, passed to git after `--` as data, never to a shell.
 - No third-party workaround. The 30-day limit is a check the code runs on the stamp, not a bound on a derived quantity.
+
 
 ## Notes
 
@@ -84,3 +86,7 @@ aishell playbooks pin <url> <ref> prints a ready-to-paste entry (git ls-remote o
 **2026-12-01T00:06:31.085135193Z**
 
 aishell playbooks pin <url> <ref> prints a ready-to-paste entry (git ls-remote on the host, annotated tags peeled, tag before branch); every start stamps last use on its cached pins; aishell playbooks prune [--all] [--yes] removes pins unused for 30 days after confirmation, sparing pins the project or global config declares and those a running container mounts; help, CONFIGURATION.md and CHANGELOG.
+
+**2026-12-01T00:55:25.701735498Z**
+
+The user confirmed the prune-output amendment note of 2026-11-30 ("All as recommended.", user, 2026-12-01T00:54Z): candidate lines start with "  - ", a pin used since listing prints "Skipping <url-hash>/<sha> (used since it was listed)", and pin-label lives in aishell.playbook. Recorded under ### Decisions as amended.

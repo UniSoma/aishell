@@ -59,6 +59,10 @@ The 8-character SHA-256 prefix of a project's canonicalized directory path. Keys
 The Docker container a project's harness runs in, named `aishell-{project-hash}-{name}`.
 _Avoid_: box, environment
 
+**Sandbox user**:
+The non-root user a **Harness** runs as inside a **Sandbox**, carrying the host user's uid and gid.
+_Avoid_: root, the user (unqualified)
+
 **Owning session**:
 The session started by `aishell <harness>` or bare `aishell` (a shell), whose process holds the `docker run --rm` that created the Sandbox; when it exits, the Sandbox is removed and every Attached session on it dies. Every Sandbox has exactly one, except the `vscode` Sandbox that `aishell vscode` starts when none is running, which stops when its window closes or on `aishell vscode --stop`.
 _Avoid_: main, parent, pane 1
@@ -118,7 +122,7 @@ The OCI runtime Docker starts a Sandbox with — `runc` (default) or `runsc` (gV
 _Avoid_: backend, engine, isolation level
 
 **Playbook**:
-A versioned source of artifacts a project or user declares in config so they appear in every **Sandbox**: a git repository held at a **Playbook pin**, or a local folder taken as it stands. Each Playbook has a name of its own among a Sandbox's Playbooks, its folder's or repository's unless config gives another. Skills are the first artifact kind; later kinds join Skill as siblings, not as new kinds of Playbook.
+A versioned source of artifacts a project or user declares in config so they appear in every **Sandbox**: a git repository held at a **Playbook pin**, or a local folder taken as it stands, which config may make writable so the Sandbox can edit its **Skills** and add new ones on the host. Each Playbook has a name of its own among a Sandbox's Playbooks, its folder's or repository's unless config gives another. Skills are the first artifact kind; later kinds join Skill as siblings, not as new kinds of Playbook.
 _Avoid_: skill pack, bundle, library, repo (a Playbook may be a folder)
 
 **Skill**:
@@ -130,5 +134,5 @@ The full commit sha a git **Playbook** is held at. Never a tag, branch or short 
 _Avoid_: version, ref, tag
 
 **Playbook cache**:
-The host store holding one checkout of each **Playbook pin** a start has fetched, so a cached pin is delivered again without the network.
+The host store holding one checkout, a *cached pin*, of each **Playbook pin** a start has fetched and no prune has since removed, so a cached pin is delivered again without the network.
 _Avoid_: pin cache, host cache, cache (unqualified)
