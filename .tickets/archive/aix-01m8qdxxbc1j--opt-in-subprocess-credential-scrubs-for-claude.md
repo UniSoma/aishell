@@ -1,26 +1,27 @@
 ---
 id: aix-01m8qdxxbc1j
 title: Opt-in subprocess credential scrubs for Claude Code and Codex
-status: open
+status: closed
 type: feature
 priority: 3
 mode: afk
 created: '2026-11-30T23:51:33.484522422Z'
-updated: '2026-12-01T12:26:04.932419229Z'
+updated: '2026-12-01T12:35:41.714275270Z'
+closed: '2026-12-01T12:35:41.714275270Z'
 tags:
 - ready-for-agent
 - settled
 acceptance:
 - title: With the key absent, the docker argv and env for every Harness, and the alias argv, are byte-identical to today; a test pins this.
-  done: false
+  done: true
 - title: With the key on, Claude Code's runtime env holds CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1.
-  done: false
+  done: true
 - title: With the key on, Codex's launch argv holds -c shell_environment_policy.ignore_default_excludes=false in both the container argv and the harness alias argv.
-  done: false
+  done: true
 - title: docs/CONFIGURATION.md, docs/HARNESSES.md and CHANGELOG.md describe the key, its default, and the side effects (other KEY/SECRET/TOKEN variables stripped, Claude's Bash PID namespace on Linux and sandbox auto-allow off, GitHub tokens kept).
-  done: false
+  done: true
 - title: With subprocess_env_scrub true in either the global or the project config, the merged config has it on, and a project false does not turn off a global true; a test pins this.
-  done: false
+  done: true
 deps:
 - aix-01m8qcxs1b3g
 ---
@@ -85,3 +86,7 @@ Assumed by refine (2026-12-01):
 **2026-11-30T23:51:33.677057379Z**
 
 Host check for the user (not an acceptance criterion; the sandbox has no Docker): with the key on, start a Claude Code session in the Sandbox with a Harness key set, and ask Claude to run in its Bash tool: sh -c 'test -n "$ANTHROPIC_API_KEY" && echo set || echo scrubbed'. Expect "scrubbed". Also confirm ps inside that Bash tool shows only its own processes.
+
+**2026-12-01T12:35:41.714275270Z**
+
+Added the subprocess_env_scrub config key, off by default and on when either config turns it on: Claude Code gets CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 and Codex gets -c shell_environment_policy.ignore_default_excludes=false in its launch and alias argv; a non-boolean value stops the launch.

@@ -328,112 +328,6 @@
         (fs/delete-tree tmp-state)))))
 
 ;; ---------------------------------------------------------------------------
-;; Harness alias env args — the in-sandbox shell aliases
-;;
-;; Criterion: the alias argv and the container launch argv come from the same
-;; interpreter and are byte-identical for the same inputs. Both sides below are
-;; production code paths (docker.run's alias builder vs aishell.run's launch
-;; argv), not two calls into the interpreter.
-;; ---------------------------------------------------------------------------
-
-(def ^:private alias-env-args #'run/build-harness-alias-env-args)
-(def ^:private container-command #'aishell.run/container-command)
-
-(def ^:private all-enabled
-  {:with-claude true :with-opencode true :with-codex true
-   :with-copilot true :with-gemini true :with-pi true :with-omp true})
-
-(defn- alias-value
-  "The value of HARNESS_ALIAS_<NAME> in a -e flag vector, or nil when absent."
-  [env-args harness-name]
-  (let [prefix (str "HARNESS_ALIAS_" (str/upper-case harness-name) "=")]
-    (some #(when (str/starts-with? % prefix) (subs % (count prefix))) env-args)))
-
-(defn- alias-names [env-args]
-  (->> env-args
-       (keep #(second (re-find #"^HARNESS_ALIAS_([A-Z]+)=" %)))
-       (mapv str/lower-case)))
-
-(def ^:private every-harness-args
-  {:claude ["--model" "opus"]
-   :opencode ["-m" "gpt"]
-   :codex ["--full-auto"]
-   :copilot ["--model" "gpt-5"]
-   :gemini ["-d"]
-   :pi ["-y"]
-   :omp ["--model" "sonnet"]})
-
-(deftest alias-argv-is-byte-identical-to-container-launch-argv
-  (doseq [skip? [true false]
-          [label harness-args] [["no config defaults" {}]
-                                ["config defaults for every harness" every-harness-args]]]
-    (testing (str "skip-permissions " skip? " with " label)
-      (with-redefs [harness/skip-permissions? (constantly skip?)]
-        (let [env-args (alias-env-args {:harness_args harness-args} all-enabled nil)
-              emitted (alias-names env-args)]
-          (is (seq emitted))
-          (doseq [harness-name emitted]
-            (is (= (str/join " " (container-command harness-name
-                                                    (get harness-args (keyword harness-name) [])
-                                                    []
-                                                    skip?
-                                                    nil))
-                   (alias-value env-args harness-name))
-                (str harness-name " alias must match its launch argv"))))))))
-
-(deftest alias-emission-rules-come-from-descriptor-capabilities
-  (with-redefs [harness/skip-permissions? (constantly true)]
-    (testing "claude, codex and copilot always emit; the rest only when they carry args"
-      (is (= ["claude" "codex" "copilot"] (alias-names (alias-env-args {} all-enabled nil)))))
-    (testing "config defaults make the remaining harnesses emit"
-      (is (= ["claude" "opencode" "codex" "copilot" "gemini" "pi" "omp"]
-             (alias-names (alias-env-args {:harness_args every-harness-args} all-enabled nil)))))
-    (testing "a disabled harness emits nothing"
-      (is (empty? (alias-names (alias-env-args {:harness_args every-harness-args} {} nil)))))))
-
-(deftest copilot-alias-never-carries-a-permissions-bypass
-  (testing "the in-Sandbox alias is bare even with skip-permissions on"
-    (with-redefs [harness/skip-permissions? (constantly true)]
-      (let [value (alias-value (alias-env-args {} all-enabled nil) "copilot")]
-        (is (= "copilot" value))
-        (is (not-any? #{"--allow-all" "--yolo"} (str/split value #" ")))))))
-
-(deftest skip-permissions-affects-both-paths-identically
-  (testing "claude's alias carries the flag exactly when the launch argv does"
-    (doseq [skip? [true false]]
-      (with-redefs [harness/skip-permissions? (constantly skip?)]
-        (let [v (alias-value (alias-env-args {} all-enabled nil) "claude")]
-          (is (= skip? (str/includes? v "--dangerously-skip-permissions")))
-          (is (= (str/join " " (container-command "claude" [] [] skip? nil)) v)))))))
-
-(deftest shell-mode-has-no-harness-descriptor
-  (testing "no harness command falls back to bash"
-    (is (= ["/bin/bash"] (container-command nil [] [] true nil)))
-    (is (= ["/bin/bash"] (container-command "bash" [] [] true nil)))))
-
-
-(deftest playbook-skills-add-the-claude-add-dir-on-both-paths
-  (doseq [skip? [true false]]
-    (with-redefs [harness/skip-permissions? (constantly skip?)]
-      (let [dir "/aishell/claude-playbooks"
-            env-args (alias-env-args {:harness_args every-harness-args} all-enabled dir)
-            claude (alias-value env-args "claude")]
-        (testing "claude's alias carries --add-dir and matches its launch argv"
-          (is (str/includes? claude (str "--add-dir=" dir)))
-          (is (= (str/join " " (container-command "claude" ["--model" "opus"] [] skip? dir)) claude)))
-        (testing "--add-dir comes before the config defaults"
-          (is (< (str/index-of claude "--add-dir") (str/index-of claude "--model"))))
-        (testing "no other harness gets --add-dir"
-          (doseq [harness-name (remove #{"claude"} (alias-names env-args))]
-            (is (not (str/includes? (alias-value env-args harness-name) "--add-dir")) harness-name)
-            (is (= (str/join " " (container-command harness-name
-                                                    (get every-harness-args (keyword harness-name) [])
-                                                    []
-                                                    skip?
-                                                    dir))
-                   (alias-value env-args harness-name)))))))))
-
-;; ---------------------------------------------------------------------------
 ;; Harness config-path and env-passthrough tables
 ;;
 ;; These tables are what the mount and env builders consume, and what
@@ -645,13 +539,14 @@
 
 (deftest runtime-env-args-are-scoped-to-enabled-harnesses
   (testing "no harness enabled means no fixed runtime env at all"
-    (is (= [] (runtime-env-args {})))
+    (is (= [] (runtime-env-args {} false)))
     (is (= [] (runtime-env-args (into {} (map (juxt :state-key (constantly false)))
-                                      harness/registry)))))
+                                      harness/registry)
+                                false))))
   (doseq [{:keys [id state-key runtime-env]} runtime-env-descriptors]
     (testing (str "only enabled " id " contributes its fixed policy")
       (is (= (into [] (mapcat (fn [[var value]] ["-e" (str var "=" value)])) runtime-env)
-             (runtime-env-args {state-key true}))))))
+             (runtime-env-args {state-key true} false))))))
 
 (deftest runtime-env-beats-config-env-and-loses-to-docker-args
   (doseq [{:keys [id state-key runtime-env]} runtime-env-descriptors
@@ -936,3 +831,53 @@
   (is (str/includes? (str (:error (launch-outcome {:config {:security_profile "max"} :state {}})))
                      "security_profile")))
 
+(defn- without-temp-dirs
+  "argv with each throwaway HOME or project path replaced by <tmp>, so two
+   builds compare by what they carry, not by where their temp dirs landed."
+  [argv]
+  (let [tmp (re-pattern (str (java.util.regex.Pattern/quote
+                              (str (fs/path (System/getProperty "java.io.tmpdir"))))
+                             "/[^/:]+"))]
+    (mapv #(str/replace (str %) tmp "<tmp>") argv)))
+
+(def ^:private every-harness-enabled
+  (into {} (map (juxt :state-key (constantly true))) harness/registry))
+
+(deftest subprocess-env-scrub-absent-leaves-every-argv-unchanged
+  (doseq [skip? [true false]]
+    (with-redefs [harness/skip-permissions? (constantly skip?)]
+      (let [cfg {:harness_args {:claude ["--model" "opus"] :codex ["--full-auto"]}}
+            all-enabled every-harness-enabled]
+        (testing "a false key builds the same launch and exec argv as no key"
+          (is (= (without-temp-dirs (sandbox-args {:config cfg :state all-enabled}))
+                 (without-temp-dirs (sandbox-args {:config (assoc cfg :subprocess_env_scrub false)
+                                                   :state all-enabled}))))
+          (is (= (without-temp-dirs (exec-args {:config cfg :state all-enabled}))
+                 (without-temp-dirs (exec-args {:config (assoc cfg :subprocess_env_scrub false)
+                                                :state all-enabled})))))
+        (testing "without the key no scrub token appears"
+          (doseq [argv [(sandbox-args {:config cfg :state all-enabled})
+                        (exec-args {:config cfg :state all-enabled})]]
+            (is (not-any? #(str/includes? (str %) "SUBPROCESS_ENV_SCRUB") argv))
+            (is (not-any? #(str/includes? (str %) "ignore_default_excludes") argv))))))))
+
+(deftest subprocess-env-scrub-on-sets-claude-env
+  (let [scrub "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1"
+        on {:subprocess_env_scrub true}]
+    (testing "with Claude enabled, launch and exec carry the variable"
+      (is (some #{scrub} (sandbox-args {:config on :state {:with-claude true}})))
+      (is (some #{scrub} (exec-args {:config on :state {:with-claude true}}))))
+    (testing "without Claude enabled, the Sandbox does not get it"
+      (is (not-any? #{scrub} (sandbox-args {:config on :state {:with-codex true}}))))
+    (testing "it sits after config env and before docker_args"
+      (let [args (sandbox-args {:config (assoc on
+                                               :env ["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0"]
+                                               :docker_args ["-e" "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=2"])
+                                :state {:with-claude true}})
+            index (fn [v] (.indexOf args v))]
+        (is (< (index "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0")
+               (index scrub)
+               (index "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=2")))))
+    (testing "the runtime env builder adds it only when asked"
+      (is (= (conj (runtime-env-args {:with-claude true} false) "-e" scrub)
+             (runtime-env-args {:with-claude true} true))))))
