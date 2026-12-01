@@ -6,10 +6,9 @@ type: task
 priority: 2
 mode: afk
 created: '2026-12-01T02:29:41.326192768Z'
-updated: '2026-12-01T15:16:01.384719895Z'
+updated: '2026-12-01T15:16:14.948230436Z'
 tags:
 - ready-for-agent
-- host-needed
 acceptance:
 - title: The docker argv for a folder Playbook holds no per-Skill host bind
   done: false
@@ -151,3 +150,7 @@ Blocker: do not land until host check 3 (wip/land/playbooks-host-check-3.sh) rep
 **2026-12-01T14:42:45.928263628Z**
 
 Host check 4 PASS (2026-12-01T13:56Z, host Linux x86_64, aishell 4.6.0 at a427669, Claude Code 2.1.333): Claude lists a Skill whose ~/.agents/skills entry is a link into a read-only bind at /aishell/playbooks/probe; the root bind is not writable; a host-absolute link inside skills/ is not readable in the Sandbox. Script: wip/land/playbooks-host-check-4.sh.
+
+**2026-12-01T15:16:14.948230436Z**
+
+2026-12-01: removed the host-needed tag. It covered host checks 3 and 4, which both passed (notes 2026-12-01T12:36Z and 14:42Z); decision (5) of 2026-12-01T12:45Z has the ticket land unattended once the host check passes.
