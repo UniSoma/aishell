@@ -6,9 +6,10 @@ type: task
 priority: 2
 mode: afk
 created: '2026-12-01T02:29:41.326192768Z'
-updated: '2026-12-01T12:36:12.205980785Z'
+updated: '2026-12-01T12:45:24.458097218Z'
 tags:
 - ready-for-agent
+- host-needed
 acceptance:
 - title: The docker argv for a folder Playbook holds no per-Skill host bind
   done: false
@@ -65,3 +66,7 @@ Blocker: do not land until host check 3 (wip/land/playbooks-host-check-3.sh) rep
 **2026-12-01T12:36:12.205980785Z**
 
 2026-12-01: blocker cleared. Host check 3 (OpenCode follows a symlinked Skill folder in ~/.agents/skills) PASSED on the host at 2026-12-01T11:48Z: in the host batch (wip/land/playbooks-host-batch.sh --rebuild, aishell 4.6.0 from source at 2c5ebf0), OpenCode v2.4.3 listed a Skill linked with ln -s in the same session. The result is recorded on the archived epic aix-01m8q3rdwhj4 (note 2026-12-01T11:56Z). Host check 4 in that batch also showed Claude reads Playbook Skills through the --add-dir .claude/skills link (Claude init lists the Playbook Skill). The tmpfs at ~/.agents/skills now carries tmpfs-mode=1777 (2c5ebf0, aix-01m8rk6cdddk).
+
+**2026-12-01T12:45:24.361870701Z**
+
+2026-12-01T12:45Z the user settled the refine's open decisions ("agree to all as recommended"): (1) folder Playbooks only; git Playbooks keep per-Skill mounts (pins are containment-checked and never writable). (2) Bind each folder Playbook's root read-only at /aishell/playbooks/<name> and have the entrypoint link each selected Skill into ~/.agents/skills (binding skills/ alone leaves the swap race open, since in the writable recipe skills/ sits inside the read-write mount). (3) When a Playbook root lies inside a writable mounts source, warn and do not refuse. (4) Amend ADR 0014 in place, with wording the user approves before it is written. (5) Tag host-needed: a Claude check that it lists a Skill whose ~/.agents/skills entry is a link runs on the host before the land; Iris sends the script first so the ticket can land unattended once it passes. Next refine records these under ### Decisions.
