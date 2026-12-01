@@ -121,6 +121,18 @@ _Avoid_: vault, key proxy
 The OCI runtime Docker starts a Sandbox with — `runc` (default) or `runsc` (gVisor). A per-project key independent of the Security profile, reported by `aishell check`.
 _Avoid_: backend, engine, isolation level
 
+**Global config**:
+A user's machine-wide aishell configuration, `~/.aishell/config.yaml`, which applies to every project unless a **Project config** opts out of it.
+_Avoid_: user config, default config
+
+**Project config**:
+A project's own aishell configuration, `.aishell/config.yaml` (or `.sandbox/config.yaml`), normally committed and shared by everyone who works on the project.
+_Avoid_: repo config, team config
+
+**Local config**:
+One user's uncommitted aishell configuration for one project, `.aishell/config.local.yaml` (or `.sandbox/config.local.yaml`), layered over the **Global config** and **Project config**. It adds to what they set but cannot relax the **Security profile** or choose whether the Global config applies.
+_Avoid_: personal config, override file, user config
+
 **Playbook**:
 A versioned source of artifacts a project or user declares in config so they appear in every **Sandbox**: a git repository held at a **Playbook pin**, or a local folder taken as it stands. aishell delivers a Playbook read-only, so a Sandbox never writes to it through the Playbook; writing to a Playbook's folder takes a `mounts` entry of its own. Each Playbook has a name of its own among a Sandbox's Playbooks, its folder's or repository's unless config gives another, and like a Skill's it follows the Agent Skills name rule. Skills are the first artifact kind; later kinds join Skill as siblings, not as new kinds of Playbook.
 _Avoid_: skill pack, bundle, library, repo (a Playbook may be a folder)
