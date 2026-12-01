@@ -21,6 +21,7 @@
 (def ^:private check-isolation #'check/check-claude-isolation)
 (def ^:private check-harnesses #'check/check-harnesses)
 (def ^:private check-vscode #'check/check-vscode)
+(def ^:private check-config #'check/check-config)
 
 (defn- with-temp-env
   "Run f with util/get-home and util/state-dir redefined to fresh temp dirs.
@@ -309,3 +310,37 @@
     (let [[result out] (playbooks-report cfg)]
       (is (nil? result))
       (is (= "" out)))))
+
+
+(defn- config-report
+  "Stdout of check-config over a git repo project whose .aishell/ holds
+   config.local.yaml when local?, a .gitignore with `ignore` lines, and the
+   Local config staged in git when commit?."
+  [local? ignore & {:keys [commit?]}]
+  (with-temp-env
+    (fn [{:keys [project-dir]}]
+      (p/shell {:dir project-dir :out :string :err :string} "git" "init" "-q")
+      (fs/create-dirs (fs/path project-dir ".aishell"))
+      (when local?
+        (spit (str (fs/path project-dir ".aishell" "config.local.yaml")) "mounts: [/l]\n"))
+      (when ignore
+        (spit (str (fs/path project-dir ".gitignore")) ignore))
+      (when commit?
+        (p/shell {:dir project-dir :out :string :err :string}
+                 "git" "add" "-f" ".aishell/config.local.yaml"))
+      (binding [*err* (java.io.StringWriter.)]
+        (check-config project-dir)))))
+
+(deftest config-check-lists-the-local-config-only-when-present
+  (is (not (str/includes? (config-report false nil) "Local config")))
+  (let [out (config-report true ".aishell/config.local.yaml\n")]
+    (is (re-find #"Local config: .*\.aishell/config\.local\.yaml" out))
+    (is (not (str/includes? out "not gitignored")))))
+
+(deftest config-check-warns-when-the-local-config-is-not-gitignored
+  (is (str/includes? (config-report true nil) "not gitignored")))
+
+(deftest config-check-says-to-untrack-a-tracked-local-config
+  (let [out (config-report true ".aishell/config.local.yaml\n" :commit? true)]
+    (is (str/includes? out "tracked by git; run: git rm --cached .aishell/config.local.yaml"))
+    (is (not (str/includes? out "not gitignored")))))

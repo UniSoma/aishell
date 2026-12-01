@@ -105,7 +105,7 @@ aishell/
 - **docker/run.clj:** Construct docker run command with mounts, env vars, volume
 - **docker/volume.clj:** Harness volume hashing, creation, population, listing, pruning; the VSCode server volume's creation and status
 - **info.clj:** Display the project's resource caps, Security profile and image stack info (the Foundation image's contents, Base image and Project extension status, harnesses)
-- **config.clj:** Load and merge YAML configs (global + project)
+- **config.clj:** Load and merge YAML configs (global + project + local)
 - **playbook.clj:** Resolve the `playbooks` config into a delivery plan: the Skills to mount, the errors that stop the start, the warnings, the `mounts` entries to leave out, the host folders to create first and the git pins to fetch; fetch those pins into the cache under `~/.aishell/cache/playbooks/`
 - **run.clj:** High-level container lifecycle (detection, pre-start, exec)
 - **state.clj:** Read/write EDN state (foundation-hash, harness-volume-name, etc.)

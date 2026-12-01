@@ -200,7 +200,7 @@
 
             _ (when cfg
                 (output/verbose (str "Loaded config from: "
-                                     (name (config/config-source project-dir)))))
+                                     (config/layers-label cfg))))
             _ (when (and (:name git-id) (:email git-id))
                 (output/verbose (str "Git identity: " (:name git-id)
                                      " <" (:email git-id) ">")))

@@ -3,6 +3,7 @@
             [babashka.fs :as fs]
             [clojure.string :as str]
             [aishell.config :as config]
+            [aishell.docker.run :as docker-run]
             [aishell.harness :as harness]
             [aishell.output :as output]
             [aishell.util :as util]))
@@ -210,24 +211,32 @@
   (is (= ["two"] (:playbooks (config/merge-configs {} {:playbooks ["two"]}))))
   (is (not (contains? (config/merge-configs {:env {:A "1"}} {}) :playbooks))))
 
-(defn- with-configs
-  "Write global and project config.yaml text (nil skips one) under temp HOME
-   and project folders, then call (f project-dir home)."
-  [global-yaml project-yaml f]
+(defn- with-layers
+  "Write global, project and local config text (nil skips one) under temp HOME
+   and a project whose config dir is `dir-name`, then call (f project-dir home)."
+  [dir-name global-yaml project-yaml local-yaml f]
   (let [home (str (fs/create-temp-dir))
         project (str (fs/create-temp-dir))]
     (try
       (when global-yaml
         (fs/create-dirs (fs/path home ".aishell"))
         (spit (str (fs/path home ".aishell" "config.yaml")) global-yaml))
+      (when (or project-yaml local-yaml)
+        (fs/create-dirs (fs/path project dir-name)))
       (when project-yaml
-        (fs/create-dirs (fs/path project ".aishell"))
-        (spit (str (fs/path project ".aishell" "config.yaml")) project-yaml))
+        (spit (str (fs/path project dir-name "config.yaml")) project-yaml))
+      (when local-yaml
+        (spit (str (fs/path project dir-name "config.local.yaml")) local-yaml))
       (with-redefs [util/get-home (constantly home)]
         (f project home))
       (finally
         (fs/delete-tree home)
         (fs/delete-tree project)))))
+
+(defn- with-configs
+  "with-layers under .aishell with no Local config."
+  [global-yaml project-yaml f]
+  (with-layers ".aishell" global-yaml project-yaml nil f))
 
 (deftest global-playbook-folders-resolve-against-the-global-config-folder
   (with-configs "playbooks:\n  - mine\n  - /abs/pb\n  - ~/pb\n  - https://x/y.git#abc\n" nil
@@ -253,3 +262,89 @@
 (deftest subprocess-env-scrub-is-an-unknown-key
   (is (str/includes? (captured-warnings #(config/validate-config {:subprocess_env_scrub true} "/p/config.yaml"))
                      "Unknown config keys in /p/config.yaml: subprocess_env_scrub")))
+
+
+;; Local config
+
+(defn- load-layered
+  "[config warnings] from load-config over the three layers under .aishell."
+  [global-yaml project-yaml local-yaml]
+  (with-layers ".aishell" global-yaml project-yaml local-yaml
+    (fn [project _]
+      (let [cfg (atom nil)
+            warnings (captured-warnings #(reset! cfg (config/load-config project)))]
+        [@cfg warnings]))))
+
+(deftest local-config-merges-over-global-and-project
+  (let [[cfg] (load-layered "mounts: [/g]\nenv:\n  A: g\n  B: g\nharness_args:\n  claude: [--g]\n"
+                            "mounts: [/p]\nenv:\n  B: p\npre_start: echo p\nharness_args:\n  claude: [--p]\n"
+                            "mounts: [/l]\nenv:\n  B: l\npre_start: echo l\nharness_args:\n  claude: [--l]\nresources:\n  memory: 4g\n")]
+    (is (= ["/g" "/p" "/l"] (:mounts cfg)))
+    (is (= {:A "g" :B "l"} (:env cfg)))
+    (is (= "echo l" (:pre_start cfg)))
+    (is (= {:claude ["--g" "--p" "--l"]} (:harness_args cfg)))
+    (is (= {:memory "4g"} (:resources cfg)))
+    (is (= [:global :project :local] (config/config-layers cfg)))))
+
+(deftest local-config-cannot-relax-the-security-profile
+  (is (= "strict" (:security_profile (first (load-layered nil "security_profile: strict\n"
+                                                          "security_profile: default\n")))))
+  (is (= "strict" (:security_profile (first (load-layered "security_profile: strict\n" nil
+                                                          "security_profile: default\n")))))
+  (is (= "strict" (:security_profile (first (load-layered nil "security_profile: default\n"
+                                                          "security_profile: strict\n"))))))
+
+(deftest extends-in-a-local-config-warns-and-is-ignored
+  (testing "the Global config still applies"
+    (let [[cfg warnings] (load-layered "mounts: [/g]\n" "mounts: [/p]\n" "extends: none\nmounts: [/l]\n")]
+      (is (= ["/g" "/p" "/l"] (:mounts cfg)))
+      (is (not (contains? cfg :extends)))
+      (is (str/includes? warnings "extends in "))
+      (is (str/includes? warnings "config.local.yaml will be ignored"))))
+  (testing "the Project config's extends: none still drops the Global config"
+    (let [[cfg] (load-layered "mounts: [/g]\n" "extends: none\nmounts: [/p]\n" "extends: global\nmounts: [/l]\n")]
+      (is (= ["/p" "/l"] (:mounts cfg)))
+      (is (= [:project :local] (config/config-layers cfg))))))
+
+(deftest local-config-applies-without-a-project-config
+  (let [[cfg] (load-layered "mounts: [/g]\n" nil "mounts: [/l]\n")]
+    (is (= ["/g" "/l"] (:mounts cfg)))
+    (is (= [:global :local] (config/config-layers cfg))))
+  (let [[cfg] (load-layered nil nil "mounts: [/l]\n")]
+    (is (= ["/l"] (:mounts cfg)))
+    (is (= [:local] (config/config-layers cfg)))))
+
+(deftest global-only-keys-in-a-local-config-are-dropped-with-a-warning
+  (let [[cfg warnings] (load-layered "pi_packages: [g]\n" nil
+                                     "pi_packages: [l]\nupdate_check:\n  enabled: false\n")]
+    (is (= ["g"] (:pi_packages cfg)))
+    (is (not (contains? cfg :update_check)))
+    (is (str/includes? warnings "pi_packages in "))
+    (is (str/includes? warnings "update_check in "))))
+
+(deftest local-config-relative-playbooks-stay-for-the-project-dir
+  (let [[cfg] (load-layered nil nil "playbooks:\n  - mine\n")]
+    (is (= ["mine"] (:playbooks cfg)))))
+
+(deftest local-config-is-read-from-the-sandbox-alias
+  (with-layers ".sandbox" nil "mounts: [/p]\n" "mounts: [/l]\n"
+    (fn [project _]
+      (is (= (str (fs/path project ".sandbox" "config.local.yaml"))
+             (config/local-config-path project)))
+      (is (= ["/p" "/l"] (:mounts (config/load-config project)))))))
+
+(deftest layers-label-joins-the-applied-layers
+  (is (= "global + project + local"
+         (config/layers-label (first (load-layered "mounts: [/g]\n" "mounts: [/p]\n" "mounts: [/l]\n")))))
+  (is (= "project + local"
+         (config/layers-label (first (load-layered nil "mounts: [/p]\n" "mounts: [/l]\n"))))))
+
+(deftest config-layers-names-the-layers-without-a-local-config
+  (is (= [:global :project] (config/config-layers (first (load-layered "mounts: [/g]\n" "mounts: [/p]\n" nil)))))
+  (is (= [:global] (config/config-layers (first (load-layered "mounts: [/g]\n" nil nil)))))
+  (is (nil? (first (load-layered nil nil nil)))))
+
+(deftest privileged-in-a-local-config-is-a-refused-entry
+  (let [[cfg] (load-layered nil "mounts: [/p]\n" "docker_args: [--privileged]\n")]
+    (is (= [{:key "docker_args" :entry "--privileged"}]
+           (map #(select-keys % [:key :entry]) (docker-run/refused-entries cfg))))))

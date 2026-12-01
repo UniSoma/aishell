@@ -58,7 +58,7 @@ graph TB
 2. **Volume-Based Harness Tools:** npm packages and binaries mounted read-only at `/tools`
 3. **Base Image Customization:** Optional `~/.aishell/Dockerfile` customizes the Base image for all projects
 4. **Project Extension:** Optional per-project `.aishell/Dockerfile` extends the Base image
-5. **Configuration Merge:** Global and project configs combine with defined semantics
+5. **Configuration Merge:** Global, project and local configs combine with defined semantics
 6. **Stateless Containers:** No data persists in container; all work is in mounted project dir
 7. **Sensitive-file detection:** A filename scan before launch warns about secrets the harness could read
 
@@ -266,7 +266,7 @@ The run phase executes a harness (or shell) in a container with project files mo
 │ 1. Check Docker available               │
 │ 2. Read state (verify harness built)    │
 │ 3. Resolve image (base or extended)     │
-│ 4. Load config (merge global+project)   │
+│ 4. Load config (global+project+local)   │
 │ 5. Run detection checks (unless --unsafe)│
 │ 6. Build docker run command             │
 └────────┬─────────────────────────────────┘
@@ -336,6 +336,8 @@ The `extends` key controls how configuration files merge:
 └─────────────────────────────┘
 ```
 
+A `.aishell/config.local.yaml` then merges over the result with the same rules, whichever branch applied; its own `extends` is ignored.
+
 For detailed merge behavior, see [Configuration Reference](./CONFIGURATION.md).
 
 ---
@@ -349,7 +351,7 @@ Each namespace handles one concern:
 | Namespace | Responsibility | Key Functions |
 |-----------|----------------|---------------|
 | `aishell.cli` | Command-line interface | Argument parsing, command dispatch, help text |
-| `aishell.config` | Configuration loading | YAML parsing, global+project merge, validation |
+| `aishell.config` | Configuration loading | YAML parsing, global+project+local merge, validation |
 | `aishell.playbook` | Playbook delivery plan | `resolve`: reads map entries, `skills` filters, names and duplicates into the Skills to deliver in `~/.agents/skills` and the folder Playbook roots to bind under `/aishell/playbooks`, the errors and warnings, the `mounts` entries to leave out, host folders to create under a covering bind, git pins the cache lacks; `fetch!`: fills the cache under `~/.aishell/cache/playbooks/` on the host; `prepare!`: resolve, fetch, resolve again ([ADR 0014](adr/0014-playbooks-pinned-by-sha-and-delivered-through-agents-skills.md)) |
 | `aishell.run` | Container orchestration | Harness routing, security checks, `docker run` exec |
 | `aishell.state` | Build state persistence | Read/write `~/.aishell/state.edn` |
@@ -413,6 +415,7 @@ Each namespace handles one concern:
 | `~/.aishell/Dockerfile` | Optional Base image customization | Dockerfile | Persistent |
 | `~/.local/state/aishell/update-check.edn` | Update check timestamp and latest version | EDN | Persistent |
 | `.aishell/config.yaml` | Project-specific config | YAML | Persistent (in project) |
+| `.aishell/config.local.yaml` | One user's uncommitted config for the project | YAML | Persistent (in project, gitignored) |
 | `.aishell/Dockerfile` | Optional Project extension | Dockerfile | Persistent (in project) |
 
 ### Container Files

@@ -224,10 +224,11 @@ aishell --version --json  # JSON output
 
 ## Configuration
 
-aishell reads YAML configuration from two files:
+aishell reads YAML configuration from three files:
 
 - `~/.aishell/config.yaml` - Global defaults for all projects.
 - `.aishell/config.yaml` - Project-specific overrides.
+- `.aishell/config.local.yaml` - One user's uncommitted settings for the project, merged last. It cannot relax `security_profile`, and its `extends` is ignored.
 
 ### Config Inheritance
 
@@ -544,6 +545,7 @@ Built on debian:trixie-slim:
 - `~/.aishell/state.edn` - Build state (harnesses, versions, image tags, volume names, timestamps). EDN format.
 - `~/.aishell/config.yaml` - Global configuration.
 - `.aishell/config.yaml` - Project-specific configuration.
+- `.aishell/config.local.yaml` - Local config, uncommitted.
 - `.aishell/Dockerfile` - Optional project extension Dockerfile.
 
 ### Volume Architecture

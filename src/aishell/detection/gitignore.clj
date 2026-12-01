@@ -25,3 +25,16 @@
         1 false  ; Exit 1: file is not ignored
         nil))    ; Other exit codes: not a git repo or error
     (catch Exception _e nil)))
+
+(defn tracked?
+  "True when git tracks file-path in the repo holding project-dir, so a
+   .gitignore entry alone would not keep its changes out of commits. False
+   when it is untracked, outside a git repository, or git fails."
+  [project-dir file-path]
+  (try
+    (zero? (:exit (p/shell {:dir project-dir
+                            :out :string
+                            :err :string
+                            :continue true}
+                           "git" "ls-files" "--error-unmatch" "--" file-path)))
+    (catch Exception _e false)))

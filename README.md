@@ -383,6 +383,8 @@ pre_start: "redis-server --daemonize yes"
 
 Project configs merge with `~/.aishell/config.yaml` by default. See [Configuration docs](docs/CONFIGURATION.md) for merge strategy details. Set `extends: none` to disable inheritance.
 
+For settings you do not want to commit, add a gitignored `.aishell/config.local.yaml`. It merges over both files. See [Local config](docs/CONFIGURATION.md#local-config).
+
 > You can use `.sandbox/` as an alias for `.aishell/`. Put the project `Dockerfile` and `config.yaml` in one directory only. Create `.sandbox/` with `aishell setup --dir .sandbox`. Projects that use `.sandbox/` still inherit `~/.aishell/config.yaml`.
 
 ## Security

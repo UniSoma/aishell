@@ -15,6 +15,7 @@
             [aishell.state :as state]
             [aishell.validation :as validation]
             [aishell.detection.core :as detection]
+            [aishell.detection.gitignore :as gitignore]
             [aishell.detection.formatters :as formatters]
             [aishell.output :as output]
             [aishell.playbook :as playbook]
@@ -128,10 +129,13 @@
     base-tag))
 
 (defn- check-config
-  "Validate configuration files. Returns loaded config."
+  "Validate the config files, list each one found, and return the loaded
+   config. The Local config is listed only when it exists, with a warning
+   when git tracks it or does not ignore it."
   [project-dir]
   (let [project-path (config/project-config-path project-dir)
         global-path (config/global-config-path)
+        local-path (config/local-config-path project-dir)
         project-exists? (fs/exists? project-path)
         global-exists? (fs/exists? global-path)]
     (when global-exists?
@@ -142,6 +146,16 @@
       (print-status :ok (str "Project config: " project-path)))
     (when-not project-exists?
       (print-status :ok "No project config (optional)"))
+    (when (fs/exists? local-path)
+      (print-status :ok (str "Local config: " local-path))
+      (let [rel (str (util/resolve-project-config-dir project-dir) "/config.local.yaml")]
+        (cond
+          (gitignore/tracked? project-dir local-path)
+          (print-status :warn (str "Local config is tracked by git; run: git rm --cached " rel))
+
+          (false? (gitignore/gitignored? project-dir local-path))
+          (print-status :warn (str "Local config is not gitignored; add " rel
+                                   " to the .gitignore in the project directory")))))
     ;; Load config (this validates YAML and warns on unknown keys)
     (config/load-config project-dir)))
 

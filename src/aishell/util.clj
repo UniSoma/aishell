@@ -209,11 +209,22 @@
                       {:project-dir (str project-dir)}))
       (or (first present) ".aishell"))))
 
+(defn- active-config-dir-file
+  "Path to file-name in project-dir's active config dir."
+  [project-dir file-name]
+  (str (fs/path project-dir (resolve-project-config-dir project-dir) file-name)))
+
 (defn project-config-path
   "Get path to project config file (<active-dir>/config.yaml) relative to given dir.
    The active dir is .aishell or .sandbox per resolve-project-config-dir."
   [project-dir]
-  (str (fs/path project-dir (resolve-project-config-dir project-dir) "config.yaml")))
+  (active-config-dir-file project-dir "config.yaml"))
+
+(defn local-config-path
+  "Get path to the Local config (<active-dir>/config.local.yaml) relative to
+   given dir, in the same active dir as project-config-path."
+  [project-dir]
+  (active-config-dir-file project-dir "config.local.yaml"))
 
 (defn vscode-imageconfigs-dir
   "Get platform-appropriate path to VSCode Dev Containers imageConfigs directory.

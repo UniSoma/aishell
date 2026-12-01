@@ -1,6 +1,6 @@
 # aishell Configuration Reference
 
-Complete reference for aishell configuration options, covering both the global (`~/.aishell/config.yaml`) and project-specific (`.aishell/config.yaml`) config files.
+Complete reference for aishell configuration options, covering the global (`~/.aishell/config.yaml`), project-specific (`.aishell/config.yaml`) and local (`.aishell/config.local.yaml`) config files.
 
 **Last updated:** v3.8.0
 
@@ -10,6 +10,7 @@ Complete reference for aishell configuration options, covering both the global (
 
 - [Configuration Files](#configuration-files)
 - [Config Inheritance (extends)](#config-inheritance-extends)
+- [Local config](#local-config)
 - [Full Annotated Example](#full-annotated-example)
 - [Configuration Options](#configuration-options)
   - [extends](#extends)
@@ -35,18 +36,22 @@ Complete reference for aishell configuration options, covering both the global (
 
 ## Configuration Files
 
-aishell reads two configuration files, which can work together or independently:
+aishell reads up to three configuration files, which can work together or independently:
 
 | File | Location | Purpose | Scope |
 |------|----------|---------|-------|
 | **Global config** | `~/.aishell/config.yaml` | Default settings for all projects | All projects on this machine |
 | **Project config** | `.aishell/config.yaml` | Project-specific overrides | Single project |
+| **Local config** | `.aishell/config.local.yaml` | Your own uncommitted settings for one project | Single project, one user |
 
 **Loading behavior:**
 
 1. **Project config exists:** aishell uses the project config (with optional global merge)
 2. **No project config:** aishell falls back to global config
-3. **Neither exists:** aishell uses built-in defaults (minimal mounts only)
+3. **Local config exists:** aishell merges it over the result of 1 or 2, with or without a project config
+4. **No config file exists:** aishell uses built-in defaults (minimal mounts only)
+
+When it starts a harness or shell with `--verbose`, aishell names the files it applied, in order: for example `Loaded config from: global + project + local`.
 
 **Platform Differences:**
 
@@ -79,7 +84,7 @@ extends: none    # Ignore global config
 
 ### Merge Strategy
 
-With `extends: global` (the default), aishell merges configs by data type:
+With `extends: global` (the default), aishell merges the project config over the global config by data type. A [Local config](#local-config) then merges over that result with the same rules, so the order is global, project, local:
 
 | Type | Keys | Behavior | Example |
 |------|------|----------|---------|
@@ -100,6 +105,38 @@ Use `extends: none` when:
 - **Self-contained config:** You prefer to specify everything in the project config
 
 **Note:** Even with `extends: none`, aishell always mounts the project directory at the same host path. This is the only mount required for operation. Add `~/.ssh` to your mounts if you need SSH access inside the container.
+
+---
+
+## Local config
+
+A Local config holds your own settings for one project, the ones you do not want to commit. Put them in `config.local.yaml` beside the project config: `.aishell/config.local.yaml`, or `.sandbox/config.local.yaml` when the project uses the `.sandbox/` alias.
+
+```yaml
+# .aishell/config.local.yaml
+mounts:
+  - ~/scratch
+env:
+  DEBUG: "true"
+```
+
+aishell merges the Local config last, over the global and project configs, with the rules in [Merge Strategy](#merge-strategy). It applies even when the project has no project config. Three rules limit what it can do:
+
+- **Stricter wins:** a Local config cannot relax the `security_profile`. If the global or project config sets `strict`, a local `default` changes nothing. [Refused entries](#docker_args) are refused in a Local config as in any other config.
+- **`extends` is ignored:** only the project config decides whether the global config applies. A Local config that sets `extends` gets a warning. With `extends: none` in the project config, the order is project, then local.
+- **Global-only keys are dropped:** `pi_packages` and `update_check` are ignored with a warning, the same as in a project config.
+
+Relative `playbooks` entries resolve against the project directory, the same as in a project config.
+
+aishell never edits `.gitignore`. Add the file yourself, to the `.gitignore` in the project directory:
+
+```
+.aishell/config.local.yaml
+```
+
+If the file is already committed, `.gitignore` does not stop git from tracking it; run `git rm --cached .aishell/config.local.yaml`.
+
+`aishell check` lists the Local config when it exists, and warns when git tracks it or does not ignore it.
 
 ---
 

@@ -1,7 +1,8 @@
 (ns aishell.config
   "Per-project configuration loading from YAML.
-   Supports .aishell/config.yaml (or its .sandbox/ alias) in the project
-   dir with global ~/.aishell/config.yaml fallback."
+   Layers the Global config (~/.aishell/config.yaml), the Project config
+   (.aishell/config.yaml or its .sandbox/ alias) and the Local config
+   (config.local.yaml in the active project config dir)."
   (:require [clj-yaml.core :as yaml]
             [clojure.set]
             [babashka.fs :as fs]
@@ -28,6 +29,11 @@
    The active dir (.aishell or .sandbox) is resolved from the filesystem."
   [project-dir]
   (util/project-config-path project-dir))
+
+(defn local-config-path
+  "Path to the Local config: PROJECT_DIR/<active-dir>/config.local.yaml."
+  [project-dir]
+  (util/local-config-path project-dir))
 
 (defn global-config-path
   "Path to global config: ~/.aishell/config.yaml"
@@ -114,11 +120,11 @@
   detection-config)
 
 (defn validate-pi-packages
-  "Validate pi_packages config. Warns if in project config (global-only).
-   Validates entries are non-empty strings. Returns config unchanged."
+  "Validate pi_packages config. Warns when source-path is not the Global
+   config, since pi_packages is global-only.
+   Validates entries are non-empty strings. Returns pi-packages unchanged."
   [pi-packages source-path]
   (when pi-packages
-    ;; Warn if in project config (not global)
     (when (not= source-path (global-config-path))
       (output/warn (str "pi_packages in " source-path " will be ignored.\n"
                         "pi_packages is a global-only setting. Move it to: "
@@ -361,7 +367,7 @@
                        yaml/parse-string
                        (validate-config path))
             ;; Global config: relative playbooks anchor at ~/.aishell.
-            ;; Project config: global-only keys are dropped.
+            ;; Project and Local config: global-only keys are dropped.
             parsed (if (= path (global-config-path))
                      (cond-> parsed
                        (contains? parsed :playbooks) (update :playbooks playbook/anchor-global-entries (util/config-dir)))
@@ -372,63 +378,68 @@
       (catch Exception e
         (output/error (str "Invalid YAML in " path ": " (.getMessage e)))))))
 
+(defn- load-local-config
+  "Load the Local config at path, or nil when it does not exist. It loads as a
+   Project config does, except that an extends key is dropped with a warning:
+   only the Project config decides whether the Global config applies."
+  [path]
+  (when-let [parsed (load-yaml-config path)]
+    (when (contains? parsed :extends)
+      (output/warn (str "extends in " path " will be ignored.\n"
+                        "Only the project config decides whether the global config applies.")))
+    (dissoc parsed :extends)))
+
+(defn- load-layers
+  "Read the three config layers for project-dir and merge them as load-config
+   describes. Returns {:config merged :layers [:global :project :local]},
+   naming only the layers that applied."
+  [project-dir]
+  (let [project-config (load-yaml-config (project-config-path project-dir))
+        global-config (load-yaml-config (global-config-path))
+        local-config (load-local-config (local-config-path project-dir))
+        global? (and (some? global-config)
+                     (or (nil? project-config)
+                         (not= "none" (get project-config :extends "global"))))
+        base (cond
+               (and project-config global?) (merge-configs global-config project-config)
+               project-config (dissoc project-config :extends)
+               global? global-config)]
+    {:config (if local-config (merge-configs (or base {}) local-config) base)
+     :layers (cond-> []
+               global? (conj :global)
+               project-config (conj :project)
+               local-config (conj :local))}))
+
 (defn load-config
-  "Load config.yaml with merge strategy based on extends key.
+  "Load the merged config for project-dir from up to three layers: the Global
+   config, the Project config, then the Local config (config.local.yaml in the
+   active project config dir).
 
-   Merge strategy (when project config exists):
-   - extends: 'global' (default): Merge project with global config
-     - Lists concatenate (global + project)
-     - Maps shallow merge (project overrides global)
-     - Scalars replace (project wins)
-   - extends: 'none': Project config fully replaces global (no merging)
+   - The Project config's extends decides whether the Global config applies:
+     'global' (the default) merges the Project config over it with
+     merge-configs; 'none' drops it.
+   - The Local config merges over the result with merge-configs, so it
+     follows the same per-key rules and cannot relax security_profile. It
+     applies with or without a Project config.
 
-   Fallback: Uses global config if no project config exists.
-   Returns nil if neither config exists."
+   Returns nil when no layer exists. The applied layers are on the result's
+   metadata; read them with config-layers."
   [project-dir]
-  (let [project-path (project-config-path project-dir)
-        global-path (global-config-path)
-        project-config (load-yaml-config project-path)
-        global-config (load-yaml-config global-path)]
-    (cond
-      ;; Project config exists - check extends strategy
-      project-config
-      (let [extends-val (get project-config :extends "global")]
-        (if (= extends-val "none")
-          ;; extends: none - return project config as-is (remove extends key)
-          (dissoc project-config :extends)
-          ;; extends: global (or missing) - merge configs
-          (if global-config
-            (merge-configs global-config project-config)
-            ;; No global config to merge with - return project config without extends key
-            (dissoc project-config :extends))))
+  (let [{:keys [config layers]} (load-layers project-dir)]
+    (when (seq layers)
+      (with-meta config {::layers layers}))))
 
-      ;; No project config - fall back to global
-      global-config global-config
+(defn config-layers
+  "Return the layers load-config applied to build config, in order, such as
+   [:global :project :local]. nil for a config load-config did not return."
+  [config]
+  (::layers (meta config)))
 
-      ;; No config at all
-      :else nil)))
-
-(defn config-source
-  "Return which config was loaded: :project, :global, :merged, or nil"
-  [project-dir]
-  (let [project-path (project-config-path project-dir)
-        global-path (global-config-path)
-        project-exists? (fs/exists? project-path)
-        global-exists? (fs/exists? global-path)]
-    (cond
-      ;; Project config exists - check extends strategy
-      project-exists?
-      (let [project-config (load-yaml-config project-path)
-            extends-val (get project-config :extends "global")]
-        (if (and (= extends-val "global") global-exists?)
-          :merged
-          :project))
-
-      ;; No project config - check global
-      global-exists? :global
-
-      ;; No config at all
-      :else nil)))
+(defn layers-label
+  "Return the layers load-config applied to build config, joined as --verbose
+   prints them, such as \"global + project + local\"."
+  [config]
+  (cstr/join " + " (map name (config-layers config))))
 
 (defn resolve-claude-isolation
   "Resolve the effective Claude isolation mode from a merged config.

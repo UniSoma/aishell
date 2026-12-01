@@ -48,6 +48,15 @@
         (is (= (str (fs/path dir ".sandbox" "config.yaml"))
                (util/project-config-path dir)))))))
 
+(deftest local-config-path-uses-active-dir
+  (with-temp-dir
+    (fn [dir]
+      (is (= (str (fs/path dir ".aishell" "config.local.yaml"))
+             (util/local-config-path dir)))
+      (fs/create-dirs (fs/path dir ".sandbox"))
+      (is (= (str (fs/path dir ".sandbox" "config.local.yaml"))
+             (util/local-config-path dir))))))
+
 
 (deftest expand-env-refs-substitutes-braced-references
   (testing "a set variable takes its value"

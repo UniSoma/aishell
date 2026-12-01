@@ -1,38 +1,39 @@
 ---
 id: aix-01m8sb6anvfw
 title: 'Add a Local config layer: config.local.yaml'
-status: open
+status: closed
 type: feature
 priority: 2
 mode: afk
 created: '2026-12-01T17:42:12.410521737Z'
-updated: '2026-12-01T22:25:42.793683834Z'
+updated: '2026-12-01T22:37:37.521500144Z'
+closed: '2026-12-01T22:37:37.521500144Z'
 tags:
 - ready-for-agent
 - settled
 acceptance:
 - title: A config.local.yaml in the active project config dir merges over global and project config with the existing per-key rules
-  done: false
+  done: true
 - title: A Local config security_profile cannot relax a stricter Global or Project value
-  done: false
+  done: true
 - title: extends in a Local config warns and is ignored; the Project config's extends still governs the Global config
-  done: false
+  done: true
 - title: A Local config applies when no Project config exists
-  done: false
+  done: true
 - title: pi_packages and update_check in a Local config are dropped with a warning
-  done: false
+  done: true
 - title: Under the .sandbox alias the file is read from .sandbox/config.local.yaml
-  done: false
+  done: true
 - title: --verbose names the applied layers in order
-  done: false
+  done: true
 - title: aishell check lists the Local config only when present and warns when it is not gitignored
-  done: false
+  done: true
 - title: CONFIGURATION.md and README describe the Local config
-  done: false
+  done: true
 - title: Tests cover the merge order, stricter-wins, ignored extends, local-without-project, and dropped global-only keys; bb pre-commit passes
-  done: false
+  done: true
 - title: A refused docker_args or mounts entry in a Local config is refused like one in the Project config
-  done: false
+  done: true
 ---
 
 ## Description
@@ -77,3 +78,9 @@ Door sweep (refine, 2026-12-01). The project's landing docs leave every door-swe
 - Cost: one more file existence check and YAML parse per command; no new bound.
 - 1 Trust: the Local config as much as the Project config, minus `extends` and the global-only keys. 2 Boundary: host YAML file into the merged config map in `aishell.config`. 3 Check lives in `aishell.config`'s load path. 4 Mechanism: the Local layer passes through `merge-configs`, whose `stricter-security-profile` cannot return the laxer value, and `extends` is removed before the merge, so the extends decision reads only the Project config. Refused entries are checked on the merged config by `docker-run/refused-entries` at launch and in `check`, so Local entries need no new check.
 - Refused-case tests, red at the fixed point: a Local `security_profile: default` over a Project `strict` yields strict; a Local `extends: none` warns and the Global config still merges; Local `pi_packages`/`update_check` are dropped with a warning; a Local `docker_args: [--privileged]` shows in `refused-entries` of the loaded config.
+
+## Notes
+
+**2026-12-01T22:37:37.521500144Z**
+
+config.local.yaml in the active project config dir merges over the Global and Project configs through merge-configs (stricter security_profile wins, extends warned and dropped, global-only keys dropped); --verbose names the applied layers; aishell check lists the Local config and warns when git tracks it or does not ignore it; CONFIGURATION.md, README and the architecture docs describe it.
