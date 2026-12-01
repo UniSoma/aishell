@@ -1,16 +1,15 @@
 ---
 id: aix-01m8qmn9gzbb
 title: Writable Skills through an ordinary mount, and Skill names with colons
-status: open
+status: in_progress
 type: task
 priority: 2
 mode: afk
 created: '2026-12-01T01:49:11.070963829Z'
-updated: '2026-12-01T01:51:44.109603317Z'
+updated: '2026-12-01T01:59:43.451726263Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
-- settled
 acceptance:
 - title: docs/CONFIGURATION.md documents the recipe (a folder declared under playbooks and as a source-only mounts entry; agents edit at the mount path, never through ~/.agents/skills; a new Skill linked with ln -s into ~/.agents/skills works at once and is an ordinary Playbook Skill from the next start) and the host ~/.agents note
   done: false
@@ -25,6 +24,8 @@ acceptance:
 ---
 
 ## Description
+
+
 
 A user who wants agents to edit and create personal **Skills** from inside the **Sandbox** declares one host folder twice: as an ordinary, read-only folder **Playbook**, and as a read-write `mounts` entry:
 
@@ -63,3 +64,20 @@ Assumed (refine --auto, 2026-12-01, reconciled at 768e001):
 - Docs: CONFIGURATION.md's `playbooks` section gains the recipe (beside **What the Sandbox gets**), where agents edit, the `ln -s` step, the host `~/.agents` note, and loses "whether it is writable" from **Checking without a start**. One CHANGELOG change: the existing "Playbooks in `aishell check`" entry loses "whether it is writable", and the "Folder Playbooks" entry (or a new line under Added) names the recipe and Skill names with `:` and `,`. HARNESSES.md does not mention writable Playbooks and is not touched.
 - Tests in `run_playbook_test.clj`: the `-v ...:ro` expectations become `--mount` values; a folder Playbook with Skills named `a:b` and `c,d` mounts each at `<target>/<name>` with `readonly`, the `,` field quoted; a git Playbook Skill renders the same form.
 - Door sweep. Rule: each Playbook mount reaches Docker as exactly the source, target and `readonly` aishell chose; no Skill name or path adds or overrides a mount option. Doors: (1) a Skill folder name of a folder Playbook, (2) a Skill folder name of a git Playbook (repository content), (3) the Playbook's host path (a folder from config, or a cache path), (4) the home path in each target and in the tmpfs destination. All inside, through the one helper. Refused-case tests, written first: a Skill folder named `x,target=/etc` mounts at `<target>/x,target=/etc` with its field quoted, so no second `target` reaches Docker; a Skill folder name holding `"` renders it doubled inside a quoted field. Variants (search `rg '"-v"' src/aishell/docker/run.clj`: `build-mount-args`, the harness config mounts, the project mount, `.claude` and the git common dir): out, as their paths come from the user's own config or host paths, which the epic's Trust decision ("declaring one means trusting it") leaves unchecked, and none takes a name from Playbook content. The fix reads Skill folder names and paths; it costs nothing per caller beyond today's one mount per Skill. Design fields: (1) trusts no character of a name or path; (2) the boundary is the docker CLI's `--mount` CSV parse; (3) the quoting lives in run.clj's `--mount` helper, the one place Playbook mounts are rendered; (4) mechanism: every field is quoted when it needs it, so a name cannot split into a second field, rather than names being refused.
+
+
+Open (found while landing, 2026-12-01T01:58Z; needs the user):
+
+- A Skill folder name holding CR LF breaks the door sweep's rule. Docker's `--mount` parser is Go's `encoding/csv`, whose `readLine` turns every CR LF into LF, inside a quoted field too, so no quoting carries it. A git Playbook can commit `skills/a\r\nb/` (a real folder, `SKILL.md` with `name: "a\r\nb"`, which passes `contained-skills`) beside `skills/a\nb`, a symlink to a file outside the checkout (`playbook-skills` lists only folders, so it is never checked). Docker then reads `source=.../skills/a\nb` and binds that host file read-only into the Sandbox. The old `-v` form carried the name byte for byte. The decision above says names are quoted "rather than names being refused", so closing this is a new refusal. Options:
+  - (a) `check-skill` in `aishell.playbook` refuses a Skill folder whose name holds a control character (U+0000 to U+001F, U+007F) or ends in whitespace: a config error naming the Skill, so `aishell check` and the start agree. Refused-case test: the git layout above stops the start. This also replaces the "Docker refuses a trailing space" clause, which holds only for docker/cli builds since early 2026.
+  - (b) `mount-value` in run.clj stops the start when a field holds a CR, covering home and Playbook paths too; `aishell check` does not see it.
+  - (c) Both: (a) for names, (b) as a backstop for paths.
+  - Recommended: (c). (a) gives the user a clear error at check time for the one input repository content controls; (b) costs one line and covers the paths no check reads.
+
+## Notes
+
+**2026-12-01T01:59:43.451726263Z**
+
+amendment stop on: A Skill folder named x,target=/etc yields one --mount whose only target is ~/.agents/skills/x,target=/etc (refused-case test)
+
+Set aside 2026-12-01T01:59Z after the cold skeptic found a high-severity hole on a line the diff adds: a Skill name holding CR LF reaches Docker as a different source (Go's encoding/csv normalizes CR LF inside quoted fields), so a git Playbook can bind any host file the user can read; options are under ### Decisions. The work is kept in wip/land/land-aix-01m8qmn9gzbb.patch (git-ignored). Proposed amendments for the reland: this criterion's name cannot exist as a folder (a folder name has no /), so it should read x,target=etc, as the kept test does; the docs clause on a trailing space should follow the decision taken; the recipe should say that a folder under skills/ without a matching SKILL.md stops the next start (keep drafts in a dot-folder). Open for the user, outside this ticket: ADR 0014's recipe gives - ~/my-skills:~/my-skills under mounts, but util/mount-dest passes a ~ container path to Docker unexpanded, so the kept docs use the source-only - ~/my-skills.
