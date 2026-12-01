@@ -1267,6 +1267,8 @@ Only the Skills a `skills` list selects are checked, so a broken Skill you leave
 - With no `playbooks` entries, or none with Skills, aishell starts the Sandbox exactly as before.
 - See [ADR 0014](adr/0014-playbooks-pinned-by-sha-and-delivered-through-agents-skills.md) for why aishell owns `~/.agents/skills`.
 
+**Checking without a start:** `aishell check` lists each Playbook with its name, its folder or its URL and pin, whether it is writable, and the Skills it delivers. A git Playbook whose pin is not in the Playbook cache shows "will fetch on start": `check` never runs git and never uses the network. It reports the errors and warnings above for folders and cached pins, and an error fails the check. The errors and warnings that need an uncached pin's checkout, such as a `skills` list naming a Skill the Playbook lacks, wait for the start. With no `playbooks` entries, `check` shows no Playbooks section.
+
 **Merge behavior:** Global and project lists concatenate (both apply). With `extends: none`, only the project list applies.
 
 ---

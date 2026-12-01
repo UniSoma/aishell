@@ -14,7 +14,9 @@
             [aishell.docker.base :as base]
             [aishell.docker.hash :as hash]
             [aishell.docker.templates :as templates]
-            [aishell.output :as output]))
+            [aishell.output :as output]
+            [aishell.playbook :as playbook]
+            [babashka.process :as p]))
 
 (def ^:private check-isolation #'check/check-claude-isolation)
 (def ^:private check-harnesses #'check/check-harnesses)
@@ -239,3 +241,66 @@
   (let [[result out] (security-report {:docker_args ["--hostname=x"]})]
     (is (not= :fail result))
     (is (str/includes? out "No refused docker_args or mounts"))))
+
+
+(def ^:private check-playbooks #'check/check-playbooks)
+
+(defn- skill!
+  "Write a minimal Skill named skill-name under playbook-dir's skills/ folder."
+  [playbook-dir skill-name]
+  (let [dir (fs/path playbook-dir "skills" skill-name)]
+    (fs/create-dirs dir)
+    (spit (str (fs/path dir "SKILL.md")) (str "---\nname: " skill-name "\n---\n"))))
+
+(defn- playbooks-report
+  "Run check-playbooks on cfg in fresh temp home and project folders, after
+   (setup project) fills the project folder. Returns [result stdout project];
+   both folders are deleted by then."
+  ([cfg] (playbooks-report cfg (fn [_])))
+  ([cfg setup]
+   (let [home (str (fs/create-temp-dir))
+         project (str (fs/create-temp-dir))
+         result (atom nil)]
+     (try
+       (setup project)
+       (let [out (with-redefs [util/get-home (constantly home)]
+                   (with-out-str (reset! result (check-playbooks cfg project home nil))))]
+         [@result out project])
+       (finally (fs/delete-tree home) (fs/delete-tree project))))))
+
+(deftest playbooks-check-lists-each-playbook-with-its-source-and-skills
+  (let [[result out project] (playbooks-report {:playbooks ["pb"]}
+                                               #(doseq [s ["alpha" "beta"]] (skill! (fs/path % "pb") s)))]
+    (is (not= :fail result))
+    (is (str/includes? out "Playbooks"))
+    (is (str/includes? out (str "pb: " (fs/path project "pb") " (read-only)")))
+    (is (str/includes? out "Skills: alpha, beta"))))
+
+(deftest playbooks-check-shows-an-uncached-pin-as-will-fetch-without-git
+  (let [sha (apply str (repeat 40 "a"))
+        boom (fn [& _] (throw (ex-info "check must not fetch or run git" {})))
+        [result out] (with-redefs [playbook/fetch! boom
+                                   playbook/prepare! boom
+                                   p/shell boom
+                                   p/process boom]
+                       (playbooks-report {:playbooks [(str "file:///nowhere/pb.git#" sha)]}))]
+    (is (not= :fail result))
+    (is (str/includes? out (str "pb: file:///nowhere/pb.git#" sha " (read-only)")))
+    (is (str/includes? out "will fetch on start"))))
+
+(deftest playbooks-check-fails-on-errors-and-shows-warnings
+  (testing "a missing folder fails the check"
+    (let [[result out] (playbooks-report {:playbooks ["missing"]})]
+      (is (= :fail result))
+      (is (str/includes? out "Playbook missing not found"))))
+  (testing "a folder without skills/ warns and passes"
+    (let [[result out] (playbooks-report {:playbooks ["empty"]} #(fs/create-dirs (fs/path % "empty")))]
+      (is (not= :fail result))
+      (is (str/includes? out "Skills: none"))
+      (is (str/includes? out "has no skills/ folder")))))
+
+(deftest playbooks-check-prints-nothing-without-playbooks
+  (doseq [cfg [{} {:playbooks []}]]
+    (let [[result out] (playbooks-report cfg)]
+      (is (nil? result))
+      (is (= "" out)))))

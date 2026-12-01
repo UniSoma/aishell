@@ -1,25 +1,26 @@
 ---
 id: aix-01m8q49bef2s
 title: Playbooks in aishell check
-status: open
+status: closed
 type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:02.579835243Z'
-updated: '2026-12-01T00:25:14.248711736Z'
+updated: '2026-12-01T01:08:33.006508167Z'
+closed: '2026-12-01T01:08:33.006508167Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
 - settled
 acceptance:
 - title: check lists each Playbook with source, pin or path, writable flag and selected Skills
-  done: false
+  done: true
 - title: An uncached pin shows "will fetch on start" and the check makes no network call
-  done: false
+  done: true
 - title: Playbook errors fail the check; warnings are shown
-  done: false
+  done: true
 - title: No Playbooks section when none are declared
-  done: false
+  done: true
 deps:
 - aix-01m8q499wkem
 - aix-01m8q49a95e8
@@ -58,3 +59,9 @@ Implementation (assumed):
 - No third-party workaround and no bound on a derived quantity.
 - Tests: `playbook_test.clj`: `resolve` reports `:playbooks` for a folder Playbook with a filter, a cached git pin (a `file://` repo fetched in the test) and an uncached git pin (`:cached? false`, no Skills). `check_test.clj`, through `check-playbooks` with a temp home and project: a folder Playbook prints its name, path, "read-only" and its Skills; an uncached `file://` pin prints "will fetch on start" with `playbook/fetch!`, `playbook/prepare!` and `babashka.process/shell` redefined to throw, so any git or network attempt fails the test; a missing folder prints a failure and returns `:fail`; a Playbook without `skills/` prints the warning and does not return `:fail`; a config without `playbooks` prints nothing and returns nil. No test prints the docker argv or the host environment.
 - Docs: one sentence or short paragraph in CONFIGURATION.md's `playbooks` section; README and HARNESSES.md are not touched. One CHANGELOG entry under Unreleased, Added.
+
+## Notes
+
+**2026-12-01T01:08:33.006508167Z**
+
+aishell check lists each Playbook from the delivery plan (name, folder or URL and pin, read-only until writable Playbooks land, delivered Skills, or will fetch on start for an uncached pin) without git or network; plan errors fail the check, warnings show; no section without playbooks. resolve gains :playbooks. CONFIGURATION.md and CHANGELOG.

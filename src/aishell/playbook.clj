@@ -387,15 +387,21 @@
                       ~/.agents/skills and stay out of the docker argv
      :host-dirs       host folders to create before the start, owned by the user
      :fetch           [{:playbook label :url url :sha pin :dir cache-dir}], the
-                      git pins the cache lacks, each once, for `fetch!`
+                      git pins the Playbook cache lacks, each once, for `fetch!`
      :pins            the Playbook cache folders of the cached git
                       Playbooks, each once, for `record-use!`
+     :playbooks       [{:name :label :kind (:folder or :git) :source (folder
+                        path or git URL) :pin (git only) :cached? (true for
+                        a folder) :skills (the names of its delivered
+                        Skills)}], one per
+                      Playbook after duplicates collapse, in entry order; an
+                      entry that does not parse is left out
 
    A map entry {source, pin, skills, name} means the string source#pin (or
    source). Entries for the same Playbook (one folder, or one URL at one pin)
    collapse into one, their skills filters unioned. With no Skills,
    :dropped-mounts and :host-dirs are empty and only the no skills/ warning
-   applies. It reads the cache, never the network."
+   applies. It reads the Playbook cache, never the network."
   [config project-dir home state]
   (let [entries (let [p (:playbooks config)] (if (sequential? p) p []))
         parsed (map #(playbook-of % project-dir) entries)
@@ -433,7 +439,16 @@
      :host-dirs (if-let [{:keys [host]} shown] (if (fs/exists? host) [] [host]) [])
      :fetch (->> (mapcat :fetch results)
                  (reduce (fn [acc pin] (if (some #(= (:dir pin) (:dir %)) acc) acc (conj acc pin))) []))
-     :pins (vec (distinct (keep :pin results)))}))
+     :pins (vec (distinct (keep :pin results)))
+     :playbooks (mapv (fn [{:keys [kind sha] :as pb} result]
+                        (cond-> {:name (:name pb)
+                                 :label (:label pb)
+                                 :kind kind
+                                 :source (if (= :folder kind) (:path pb) (:url pb))
+                                 :cached? (empty? (:fetch result))
+                                 :skills (mapv :name (:skills result))}
+                          (= :git kind) (assoc :pin sha)))
+                      playbooks results)}))
 
 (defn- host-env
   "The environment aishell was started with."

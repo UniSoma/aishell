@@ -715,3 +715,26 @@
         (playbook/record-use! {:pins [dir (str dir "-missing")]})
         (is (pos? (compare (fs/last-modified-time dir) before))))
       (finally (fs/delete-tree home)))))
+
+
+(deftest delivery-plan-lists-each-playbook-with-its-source-pin-and-skills
+  (let [home (temp-dir) project (temp-dir) repos (temp-dir)]
+    (try
+      (let [pb (str (fs/path project "pb"))
+            _ (doseq [s ["alpha" "beta"]] (write-skill! pb s (skill-md s)))
+            {:keys [url sha]} (git-repo! repos "gamma")
+            cached (str url "#" sha)
+            uncached (str "file:///nowhere/other.git#" (str/upper-case sha40))
+            _ (playbook/fetch! (:fetch (resolve-in {:playbooks [cached]} home project)))
+            plan (resolve-in {:playbooks [{:source "pb" :skills ["beta"]} cached uncached]} home project)]
+        (is (= [] (:errors plan)))
+        (is (= [{:name "pb" :label "pb" :kind :folder :source pb :cached? true :skills ["beta"]}
+                {:name "src-repo" :label cached :kind :git :source url :pin sha :cached? true :skills ["gamma"]}
+                {:name "other" :label uncached :kind :git :source "file:///nowhere/other.git"
+                 :pin sha40 :cached? false :skills []}]
+               (:playbooks plan))))
+      (testing "an entry that does not parse is left out, its error kept"
+        (let [plan (resolve-in {:playbooks ["https://example.com/pb.git#main"]} home project)]
+          (is (= [] (:playbooks plan)))
+          (is (= 1 (count (:errors plan))))))
+      (finally (doseq [d [home project repos]] (fs/delete-tree d))))))

@@ -17,6 +17,7 @@
             [aishell.detection.core :as detection]
             [aishell.detection.formatters :as formatters]
             [aishell.output :as output]
+            [aishell.playbook :as playbook]
             [aishell.util :as util]))
 
 (def GREEN (if (output/colors-enabled?) "\u001b[0;32m" ""))
@@ -163,6 +164,38 @@
           (print-status :ok (str "Mount exists: " source))
           (print-status :warn (str "Mount not found: " source)))))))
 
+(defn- playbook-line
+  "Name a Playbook of a delivery plan as `check` shows it: its name, its
+   source and pin, and whether it is writable. The plan carries no :writable
+   until writable Playbooks land (aix-01m8q49ap7bd), so every Playbook reads
+   as read-only."
+  [{:keys [name kind source pin writable]}]
+  (str name ": " (if (= :git kind) (str source "#" pin) source)
+       (if writable " (writable)" " (read-only)")))
+
+(defn- check-playbooks
+  "Print the Playbooks section from the delivery plan `playbook/resolve`
+   builds for `cfg`, without fetching: each Playbook with its Skills, or
+   \"will fetch on start\" for a pin the Playbook cache lacks, then the plan's
+   errors and warnings. Returns :fail when the plan has errors, since a start
+   would stop on them. Prints nothing and returns nil when `cfg` declares no
+   Playbooks."
+  [cfg project-dir home state]
+  (let [entries (:playbooks cfg)]
+    (when (and (sequential? entries) (seq entries))
+      (let [{:keys [playbooks errors warnings]} (playbook/resolve cfg project-dir home state)]
+        (println (str output/BOLD "Playbooks" output/NC))
+        (doseq [{:keys [cached? skills] :as pb} playbooks]
+          (print-status :ok (playbook-line pb))
+          (println (str "      " (cond
+                                   (not cached?) "will fetch on start"
+                                   (seq skills) (str "Skills: " (str/join ", " skills))
+                                   :else "Skills: none"))))
+        (run! #(print-status :fail %) errors)
+        (run! #(print-status :warn %) warnings)
+        (println)
+        (when (seq errors) :fail)))))
+
 (defn- check-security
   "Report the active Security profile, refused docker_args and mounts entries,
    and dangerous mount paths. Returns :fail when the profile is invalid or an
@@ -289,6 +322,9 @@
         (check-mounts cfg)
         (print-status :ok "No mounts configured"))
       (println)
+
+      (when (= :fail (check-playbooks cfg project-dir (util/get-home) (state/read-state)))
+        (reset! critical-fail? true))
 
       (println (str output/BOLD "Security" output/NC))
       (when (= :fail (check-security cfg))
