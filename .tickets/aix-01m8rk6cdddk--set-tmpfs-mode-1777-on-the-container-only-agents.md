@@ -6,20 +6,23 @@ type: bug
 priority: 2
 mode: afk
 created: '2026-12-01T10:42:48.365370304Z'
-updated: '2026-12-01T10:42:48.365370304Z'
+updated: '2026-12-01T10:43:14.473589445Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
+- settled
 acceptance:
 - title: The Playbook argv's tmpfs --mount carries tmpfs-mode=1777, pinned by a test
   done: false
-- title: The build-playbook-args docstring and any doc line say why the mode is set explicitly
-  done: false
 - title: The no-Playbook argv is unchanged
+  done: false
+- title: The build-playbook-args docstring says why the mode is set explicitly, and no doc or CHANGELOG line claims Docker's default 1777
   done: false
 ---
 
 ## Description
+
+
 
 ### Problem
 
@@ -41,6 +44,13 @@ Settled by the user (2026-12-01T10:42Z, "yes"):
 - Change the test at `test/aishell/docker/run_playbook_test.clj` ~L74-77 that pins the old `--mount` value.
 - Correct any doc or CHANGELOG line making the same "default 1777" claim.
 
+### Decisions (assumed)
+
+- The fix stays a literal `,tmpfs-mode=1777` in the one `--mount` string `build-playbook-args` builds; both the Sandbox and exec argv go through it (`run.clj` ~L774), so no other path changes.
+- The existing test `playbook-skills-mount-read-only-inside-a-container-only-folder` pins the new value for both builders; `no-playbooks-leaves-the-argv-byte-identical` already covers the no-Playbook argv and stays as it is.
+- Doc sweep (reconciled 2026-12-01): no doc or CHANGELOG line claims "Docker's default 1777". ADR 0014 ("world-writable with the sticky bit") and `docs/CONFIGURATION.md` ~L1252 ("lets the Sandbox user create entries") describe the behavior this fix makes true and stay unchanged; only the docstring and the test name carry the wrong claim.
+
 ### Note
 
 The host rerun of check 1 cases B and D is already on the epic's (aix-01m8q3rdwhj4) close criteria; it is not a criterion here.
+
