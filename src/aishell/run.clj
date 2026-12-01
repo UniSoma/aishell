@@ -47,11 +47,10 @@
   "Launch argv for `cmd` inside the container. Harness commands derive their
    argv from the registry's interpreter; anything else opens a shell.
    `playbook-dir` is the Claude --add-dir folder, or nil without Playbook
-   Skills. `scrub?` is the resolved `subprocess_env_scrub` key."
-  [cmd default-args cli-args skip-perms? playbook-dir scrub?]
+   Skills."
+  [cmd default-args cli-args skip-perms? playbook-dir]
   (if-let [descriptor (harness-for cmd)]
     (harness/launch-argv descriptor {:skip-permissions? skip-perms?
-                                     :subprocess-env-scrub? scrub?
                                      :playbook-dir playbook-dir
                                      :default-args default-args
                                      :cli-args cli-args})
@@ -241,8 +240,7 @@
                           (playbook/resolve cfg project-dir (util/get-home) state))
 
             container-cmd (container-command cmd defaults-vec harness-args skip-perms?
-                                             playbook-dir
-                                             (config/resolve-subprocess-env-scrub cfg))
+                                             playbook-dir)
             project-name (.getName (java.io.File. project-dir))]
 
         ;; Set the terminal window title, then hand over terminal control (exec)

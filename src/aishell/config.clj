@@ -13,7 +13,7 @@
 
 (def known-keys
   "Valid config keys. Unknown keys trigger warning."
-  #{:mounts :env :ports :docker_args :pre_start :extends :harness_args :detection :pi_packages :update_check :claude_isolation :claude_shared_paths :resources :security_profile :playbooks :subprocess_env_scrub})
+  #{:mounts :env :ports :docker_args :pre_start :extends :harness_args :detection :pi_packages :update_check :claude_isolation :claude_shared_paths :resources :security_profile :playbooks})
 
 (def known-harnesses
   "Harness names accepted under `harness_args`, derived from the registry.
@@ -181,7 +181,7 @@
       (when (seq unknown)
         (output/warn (str "Unknown config keys in " source-path ": "
                           (clojure.string/join ", " (map name unknown))
-                          "\nValid keys: mounts, env, ports, docker_args, pre_start, extends, harness_args, detection, pi_packages, update_check, claude_isolation, claude_shared_paths, resources, security_profile, playbooks, subprocess_env_scrub"))))
+                          "\nValid keys: mounts, env, ports, docker_args, pre_start, extends, harness_args, detection, pi_packages, update_check, claude_isolation, claude_shared_paths, resources, security_profile, playbooks"))))
     (when-let [harness-args (:harness_args config)]
       (validate-harness-names harness-args source-path))
     (when-let [detection (:detection config)]
@@ -267,17 +267,6 @@
       (nil? b) a
       :else (max-key rank a b))))
 
-(defn- either-subprocess-env-scrub
-  "The merged subprocess_env_scrub: true when either side is true, so a
-   project cannot turn off a global opt-in. A non-boolean value is returned
-   as it is, so resolve-subprocess-env-scrub refuses it."
-  [a b]
-  (let [invalid? #(and (some? %) (not (boolean? %)))]
-    (cond
-      (invalid? b) b
-      (invalid? a) a
-      :else (or (true? a) (true? b)))))
-
 (defn merge-configs
   "Merge global-config and project-config with defined strategy.
    - Lists (mounts, ports, docker_args, pi_packages, claude_shared_paths,
@@ -288,9 +277,6 @@
    - Scalars (pre_start, claude_isolation): project replaces global
    - security_profile: the stricter of the two wins, so a project cannot
      relax a global strict; an unknown value wins so the launch refuses it
-   - subprocess_env_scrub: on when either side turns it on, so a project
-     cannot turn off a global opt-in; a non-boolean value wins so the launch
-     refuses it
    - Detection: custom merge (enabled scalar, patterns map merge, allowlist concat)
    - Removes :extends key from result (internal-only)"
   [global-config project-config]
@@ -346,10 +332,6 @@
                     (= k :security_profile)
                     (assoc acc k (stricter-security-profile (get global-config k)
                                                             (get project-config k)))
-
-                    (= k :subprocess_env_scrub)
-                    (assoc acc k (either-subprocess-env-scrub (get global-config k)
-                                                              (get project-config k)))
 
                     ;; Scalar keys - project wins (use contains? to handle false values)
                     (contains? scalar-keys k)
@@ -482,14 +464,3 @@
   (if-let [msg (security-profile-error config)]
     (output/error msg)
     (keyword (security-profile-name config))))
-
-(defn resolve-subprocess-env-scrub
-  "Whether a merged config turns on the Harness subprocess credential scrubs:
-   true only for true; false when the key is false, null or absent. Any other
-   value exits 1 through output/error, naming the key and the valid values."
-  [config]
-  (let [v (get config :subprocess_env_scrub)]
-    (if (or (nil? v) (boolean? v))
-      (true? v)
-      (output/error (str "Invalid subprocess_env_scrub: " (pr-str v)
-                         "\nValid values: true, false")))))

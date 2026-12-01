@@ -19,7 +19,6 @@ Complete reference for aishell configuration options, covering both the global (
   - [docker_args](#docker_args)
   - [resources](#resources)
   - [security_profile](#security_profile)
-  - [subprocess_env_scrub](#subprocess_env_scrub)
   - [pre_start](#pre_start)
   - [harness_args](#harness_args)
   - [pi_packages](#pi_packages)
@@ -89,7 +88,6 @@ With `extends: global` (the default), aishell merges configs by data type:
 | **Map-of-lists** | `harness_args` | Merge keys, concatenate per-harness lists | Global: `{claude: ["--verbose"]}`<br/>Project: `{claude: ["--model", "sonnet"]}`<br/>Result: `{claude: ["--verbose", "--model", "sonnet"]}` |
 | **Scalars** | `pre_start`, `claude_isolation` | Project replaces global | Global: `pre_start: "echo hi"`<br/>Project: `pre_start: ["echo", "bye"]`<br/>Result: `"echo && bye"` |
 | **Stricter wins** | `security_profile` | The stricter profile applies, so a project cannot relax a global `strict` | Global: `strict`<br/>Project: `default`<br/>Result: `strict` |
-| **Either turns it on** | `subprocess_env_scrub` | On when the global or the project config sets `true`, so a project cannot turn off a global opt-in | Global: `true`<br/>Project: `false`<br/>Result: `true` |
 | **Custom** | `detection` | Custom merge (see [detection](#detection)) | Enabled: project wins<br/>Patterns: map merge<br/>Allowlist: concatenate |
 | **Global-only** | `pi_packages`, `update_check` | Not merged (global config only) | Project values ignored with warning |
 
@@ -119,7 +117,6 @@ Example showing all available options:
 #       - Maps (env, resources): shallow merge (project overrides global)
 #       - Scalars (pre_start): project replaces global
 #       - security_profile: the stricter profile wins
-#       - subprocess_env_scrub: on when either config turns it on
 #   - "none": This config fully replaces global (no merging)
 
 extends: global
@@ -197,13 +194,6 @@ resources:
 # default: caps the process count. strict: also drops capabilities and
 # privilege escalation, so sudo stops working inside the Sandbox.
 security_profile: default
-
-# =============================================================================
-# SUBPROCESS_ENV_SCRUB - Hide credentials from the commands a Harness runs
-# =============================================================================
-# Off by default. When true, Claude Code and Codex strip variables whose
-# names contain KEY, SECRET or TOKEN from the commands their tools run.
-subprocess_env_scrub: false
 
 # =============================================================================
 # PRE_START - Command to run before shell starts
@@ -681,37 +671,6 @@ security_profile: strict
 **Merge behavior:** The stricter profile wins: a global `strict` cannot be relaxed by a project `default`. With `extends: none` the global config is dropped, the global profile with it.
 
 **Precedence:** the profile's flags go before `resources` and `docker_args`, so a `docker_args` entry that `--unsafe-docker-args` lets through takes effect after them.
-
----
-
-### subprocess_env_scrub
-
-**Purpose:** Keep Harness API keys away from the commands Claude Code and Codex run. An API key such as `ANTHROPIC_API_KEY` must reach the Harness, but while `subprocess_env_scrub` is off, every command the Harness runs in its Bash or shell tool can read that API key too.
-
-**Type:** Boolean, default `false`
-
-**Example:**
-
-```yaml
-subprocess_env_scrub: true
-```
-
-**What it sets when `true`:**
-- Claude Code: `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` in the Sandbox, when Claude Code is enabled.
-- Codex CLI: `-c shell_environment_policy.ignore_default_excludes=false` on its command line, in both `aishell codex` and the `codex` alias inside the Sandbox.
-
-With the key absent or `false`, aishell starts every Harness exactly as before. Other Harnesses have no verified scrub, so the key does not change them.
-
-**Side effects:**
-- Both scrubs strip every variable whose name contains `KEY`, `SECRET` or `TOKEN`, not only Harness keys. A variable such as `NPM_TOKEN` passed through [env](#env) no longer reaches the commands the Harness runs.
-- Both keep GitHub tokens.
-- On Linux, Claude Code's scrub runs its Bash tool in its own PID namespace, so `ps` and `kill` there see only the processes that tool started. It also turns off Claude Code's sandbox auto-allow.
-
-**Notes:**
-- Any value other than `true`, `false` or null (the key left empty) stops the launch with exit 1 and an error that names `subprocess_env_scrub` and the valid values.
-- The variable for Claude Code goes after [env](#env) entries and before `docker_args`, like the other variables aishell sets for a Harness (see [ADR 0008](adr/0008-harness-owned-runtime-environment-precedence.md)).
-
-**Merge behavior:** On when either the global or the project config sets `true`: a project `false` does not turn off a global `true`. With `extends: none` the global config is dropped, the global value with it.
 
 ---
 

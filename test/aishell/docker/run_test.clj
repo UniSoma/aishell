@@ -539,14 +539,13 @@
 
 (deftest runtime-env-args-are-scoped-to-enabled-harnesses
   (testing "no harness enabled means no fixed runtime env at all"
-    (is (= [] (runtime-env-args {} false)))
+    (is (= [] (runtime-env-args {})))
     (is (= [] (runtime-env-args (into {} (map (juxt :state-key (constantly false)))
-                                      harness/registry)
-                                false))))
+                                      harness/registry)))))
   (doseq [{:keys [id state-key runtime-env]} runtime-env-descriptors]
     (testing (str "only enabled " id " contributes its fixed policy")
       (is (= (into [] (mapcat (fn [[var value]] ["-e" (str var "=" value)])) runtime-env)
-             (runtime-env-args {state-key true} false))))))
+             (runtime-env-args {state-key true}))))))
 
 (deftest runtime-env-beats-config-env-and-loses-to-docker-args
   (doseq [{:keys [id state-key runtime-env]} runtime-env-descriptors
@@ -831,53 +830,16 @@
   (is (str/includes? (str (:error (launch-outcome {:config {:security_profile "max"} :state {}})))
                      "security_profile")))
 
-(defn- without-temp-dirs
-  "argv with each throwaway HOME or project path replaced by <tmp>, so two
-   builds compare by what they carry, not by where their temp dirs landed."
-  [argv]
-  (let [tmp (re-pattern (str (java.util.regex.Pattern/quote
-                              (str (fs/path (System/getProperty "java.io.tmpdir"))))
-                             "/[^/:]+"))]
-    (mapv #(str/replace (str %) tmp "<tmp>") argv)))
-
-(def ^:private every-harness-enabled
-  (into {} (map (juxt :state-key (constantly true))) harness/registry))
-
-(deftest subprocess-env-scrub-absent-leaves-every-argv-unchanged
-  (doseq [skip? [true false]]
-    (with-redefs [harness/skip-permissions? (constantly skip?)]
-      (let [cfg {:harness_args {:claude ["--model" "opus"] :codex ["--full-auto"]}}
-            all-enabled every-harness-enabled]
-        (testing "a false key builds the same launch and exec argv as no key"
-          (is (= (without-temp-dirs (sandbox-args {:config cfg :state all-enabled}))
-                 (without-temp-dirs (sandbox-args {:config (assoc cfg :subprocess_env_scrub false)
-                                                   :state all-enabled}))))
-          (is (= (without-temp-dirs (exec-args {:config cfg :state all-enabled}))
-                 (without-temp-dirs (exec-args {:config (assoc cfg :subprocess_env_scrub false)
-                                                :state all-enabled})))))
-        (testing "without the key no scrub token appears"
-          (doseq [argv [(sandbox-args {:config cfg :state all-enabled})
-                        (exec-args {:config cfg :state all-enabled})]]
-            (is (not-any? #(str/includes? (str %) "SUBPROCESS_ENV_SCRUB") argv))
-            (is (not-any? #(str/includes? (str %) "ignore_default_excludes") argv))))))))
-
-(deftest subprocess-env-scrub-on-sets-claude-env
-  (let [scrub "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1"
-        on {:subprocess_env_scrub true}]
-    (testing "with Claude enabled, launch and exec carry the variable"
-      (is (some #{scrub} (sandbox-args {:config on :state {:with-claude true}})))
-      (is (some #{scrub} (exec-args {:config on :state {:with-claude true}}))))
-    (testing "without Claude enabled, the Sandbox does not get it"
-      (is (not-any? #{scrub} (sandbox-args {:config on :state {:with-codex true}}))))
-    (testing "it sits after config env and before docker_args"
-      (let [args (sandbox-args {:config (assoc on
-                                               :env ["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0"]
-                                               :docker_args ["-e" "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=2"])
-                                :state {:with-claude true}})
-            index (fn [v] (.indexOf args v))]
-        (is (< (index "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0")
-               (index scrub)
-               (index "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=2")))))
-    (testing "the runtime env builder adds it only when asked"
-      (is (= (conj (runtime-env-args {:with-claude true} false) "-e" scrub)
-             (runtime-env-args {:with-claude true} true))))))
+(deftest no-harness-gets-a-subprocess-env-scrub
+  (testing "launch, exec and alias argv carry no scrub token, whatever the config sets"
+    (doseq [skip? [true false]
+            v [true false "yes"]]
+      (with-redefs [harness/skip-permissions? (constantly skip?)]
+        (let [cfg {:subprocess_env_scrub v
+                   :harness_args {:claude ["--model" "opus"] :codex ["--full-auto"]}}
+              all-enabled (into {} (map (juxt :state-key (constantly true))) harness/registry)
+              launch (sandbox-args {:config cfg :state all-enabled})]
+          (is (some #(str/starts-with? (str %) "HARNESS_ALIAS_CODEX=") launch))
+          (doseq [argv [launch (exec-args {:config cfg :state all-enabled})]]
+            (is (not-any? #(str/includes? (str %) "SUBPROCESS_ENV_SCRUB") argv) (pr-str v))
+            (is (not-any? #(str/includes? (str %) "ignore_default_excludes") argv) (pr-str v))))))))

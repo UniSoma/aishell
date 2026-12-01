@@ -1,21 +1,22 @@
 ---
 id: aix-01m8rwz1q2a9
 title: Remove the subprocess_env_scrub config key
-status: open
+status: closed
 type: task
 priority: 2
 mode: afk
 created: '2026-12-01T13:33:33.794085745Z'
-updated: '2026-12-01T13:34:23.231404071Z'
+updated: '2026-12-01T13:46:42.529079778Z'
+closed: '2026-12-01T13:46:42.529079778Z'
 acceptance:
 - title: validate-config warns that subprocess_env_scrub is an unknown config key; a test pins this.
-  done: false
+  done: true
 - title: With every Harness enabled, the Sandbox launch argv, exec argv and alias argv carry no CLAUDE_CODE_SUBPROCESS_ENV_SCRUB and no ignore_default_excludes, whatever config sets subprocess_env_scrub to.
-  done: false
+  done: true
 - title: bb pre-commit passes.
-  done: false
+  done: true
 - title: No line under src/, docs/ or CHANGELOG.md names subprocess_env_scrub, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB or ignore_default_excludes; under test/ only the tests that pin the key's absence do.
-  done: false
+  done: true
 links:
 - aix-01m8qdxxbc1j
 tags:
@@ -47,3 +48,8 @@ Assumed by refine (2026-12-01):
 - Doc removals: the TOC line, merge-table row, merge comment, config example block and the `### subprocess_env_scrub` section in docs/CONFIGURATION.md; the two "Opt-in credential scrub" paragraphs in docs/HARNESSES.md; the `:subprocess-env-scrub` row in docs/DEVELOPMENT.md. No ADR or glossary names the key.
 - No door sweep: the change removes a key and adds no access rule.
 
+## Notes
+
+**2026-12-01T13:46:42.529079778Z**
+
+Removed the subprocess_env_scrub config key, its Harness registry entries, its docs and its CHANGELOG entry; a config that sets it now gets the unknown-key warning and every Harness launches without a scrub.

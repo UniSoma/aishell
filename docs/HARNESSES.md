@@ -159,14 +159,6 @@ The Harness volume is read-only and pinned, so `aishell update` and
 `aishell setup --with-claude=VERSION` stay authoritative. It overrides an `env:`
 entry of the same name; `docker_args` is the escape hatch. See [ADR 0008](adr/0008-harness-owned-runtime-environment-precedence.md).
 
-**Opt-in credential scrub:** with `subprocess_env_scrub: true` in config,
-aishell also sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, so commands Claude
-runs in its Bash tool no longer see `ANTHROPIC_API_KEY` or any other variable
-whose name contains `KEY`, `SECRET` or `TOKEN`; GitHub tokens are kept. On
-Linux the Bash tool then runs in its own PID namespace, so `ps` and `kill`
-see only its own processes, and sandbox auto-allow is off. See
-[subprocess_env_scrub](CONFIGURATION.md#subprocess_env_scrub).
-
 ### Configuration Directory
 
 - **Host:** `~/.claude`
@@ -407,13 +399,6 @@ harnesses:
 **Set by aishell:** `-c check_for_update_on_startup=false` on every launch —
 argv rather than an environment variable, because that is the knob Codex
 offers. See [ADR 0008](adr/0008-harness-owned-runtime-environment-precedence.md).
-
-**Opt-in credential scrub:** with `subprocess_env_scrub: true` in config,
-aishell adds `-c shell_environment_policy.ignore_default_excludes=false` to
-`aishell codex` and the `codex` alias, so commands Codex runs no longer see
-`OPENAI_API_KEY` or any other variable whose name contains `KEY`, `SECRET`
-or `TOKEN`; GitHub tokens are kept. See
-[subprocess_env_scrub](CONFIGURATION.md#subprocess_env_scrub).
 
 ### Configuration Directory
 

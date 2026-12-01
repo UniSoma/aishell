@@ -250,42 +250,6 @@
                      "playbooks in /x/config.yaml must be a list")))
 
 
-;; subprocess_env_scrub
-
-(def ^:private scrub-outcome (partial exit-outcome config/resolve-subprocess-env-scrub))
-
-(deftest subprocess-env-scrub-is-off-unless-true
-  (is (false? (scrub-outcome nil)))
-  (is (false? (scrub-outcome {})))
-  (is (false? (scrub-outcome {:subprocess_env_scrub nil})))
-  (is (false? (scrub-outcome {:subprocess_env_scrub false})))
-  (is (true? (scrub-outcome {:subprocess_env_scrub true}))))
-
-(deftest non-boolean-subprocess-env-scrub-exits-naming-the-key
-  (doseq [v ["true" "yes" "on" 1 []]]
-    (let [{:keys [error]} (scrub-outcome {:subprocess_env_scrub v})]
-      (is (some? error) (pr-str v))
-      (is (str/includes? (str error) "subprocess_env_scrub") (pr-str v))
-      (is (str/includes? (str error) "true, false") (pr-str v)))))
-
-(deftest merge-configs-subprocess-env-scrub-on-when-either-side-is-on
-  (let [merged (fn [g p] (:subprocess_env_scrub (config/merge-configs g p)))]
-    (testing "a project false does not turn off a global true"
-      (is (true? (merged {:subprocess_env_scrub true} {:subprocess_env_scrub false}))))
-    (testing "a project can turn it on over a global false"
-      (is (true? (merged {:subprocess_env_scrub false} {:subprocess_env_scrub true}))))
-    (testing "one side alone applies"
-      (is (true? (merged {:subprocess_env_scrub true} {})))
-      (is (true? (merged {} {:subprocess_env_scrub true})))
-      (is (false? (merged {:subprocess_env_scrub false} {}))))
-    (testing "absent on both sides leaves the key out"
-      (is (not (contains? (config/merge-configs {} {}) :subprocess_env_scrub))))
-    (testing "a non-boolean value survives the merge so the launch refuses it"
-      (is (= "yes" (merged {:subprocess_env_scrub true} {:subprocess_env_scrub "yes"})))
-      (is (= "yes" (merged {:subprocess_env_scrub "yes"} {:subprocess_env_scrub false}))))))
-
-(deftest validate-config-knows-subprocess-env-scrub
-  (let [err (java.io.StringWriter.)]
-    (binding [*err* err]
-      (config/validate-config {:subprocess_env_scrub true} "/p/config.yaml"))
-    (is (not (str/includes? (str err) "Unknown config keys")))))
+(deftest subprocess-env-scrub-is-an-unknown-key
+  (is (str/includes? (captured-warnings #(config/validate-config {:subprocess_env_scrub true} "/p/config.yaml"))
+                     "Unknown config keys in /p/config.yaml: subprocess_env_scrub")))

@@ -51,8 +51,7 @@
                                                     (get harness-args (keyword harness-name) [])
                                                     []
                                                     skip?
-                                                    nil
-                                                    false))
+                                                    nil))
                    (alias-value env-args harness-name))
                 (str harness-name " alias must match its launch argv"))))))))
 
@@ -79,12 +78,12 @@
       (with-redefs [harness/skip-permissions? (constantly skip?)]
         (let [v (alias-value (alias-env-args {} all-enabled nil) "claude")]
           (is (= skip? (str/includes? v "--dangerously-skip-permissions")))
-          (is (= (str/join " " (container-command "claude" [] [] skip? nil false)) v)))))))
+          (is (= (str/join " " (container-command "claude" [] [] skip? nil)) v)))))))
 
 (deftest shell-mode-has-no-harness-descriptor
   (testing "no harness command falls back to bash"
-    (is (= ["/bin/bash"] (container-command nil [] [] true nil false)))
-    (is (= ["/bin/bash"] (container-command "bash" [] [] true nil false)))))
+    (is (= ["/bin/bash"] (container-command nil [] [] true nil)))
+    (is (= ["/bin/bash"] (container-command "bash" [] [] true nil)))))
 
 
 (deftest playbook-skills-add-the-claude-add-dir-on-both-paths
@@ -95,7 +94,7 @@
             claude (alias-value env-args "claude")]
         (testing "claude's alias carries --add-dir and matches its launch argv"
           (is (str/includes? claude (str "--add-dir=" dir)))
-          (is (= (str/join " " (container-command "claude" ["--model" "opus"] [] skip? dir false)) claude)))
+          (is (= (str/join " " (container-command "claude" ["--model" "opus"] [] skip? dir)) claude)))
         (testing "--add-dir comes before the config defaults"
           (is (< (str/index-of claude "--add-dir") (str/index-of claude "--model"))))
         (testing "no other harness gets --add-dir"
@@ -105,22 +104,5 @@
                                                     (get every-harness-args (keyword harness-name) [])
                                                     []
                                                     skip?
-                                                    dir
-                                                    false))
+                                                    dir))
                    (alias-value env-args harness-name)))))))))
-
-(deftest subprocess-env-scrub-on-adds-codex-flag-on-both-paths
-  (doseq [skip? [true false]]
-    (with-redefs [harness/skip-permissions? (constantly skip?)]
-      (let [flag "shell_environment_policy.ignore_default_excludes=false"
-            env-args (alias-env-args {:subprocess_env_scrub true :harness_args every-harness-args}
-                                     all-enabled nil)
-            codex (alias-value env-args "codex")
-            launch (container-command "codex" ["--full-auto"] [] skip? nil true)]
-        (testing "the container argv carries the flag"
-          (is (some #{flag} launch)))
-        (testing "the alias argv is byte-identical to the container argv"
-          (is (= (str/join " " launch) codex)))
-        (testing "no other alias carries it"
-          (doseq [h (remove #{"codex"} (alias-names env-args))]
-            (is (not (str/includes? (alias-value env-args h) flag)) h)))))))

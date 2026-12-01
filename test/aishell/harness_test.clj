@@ -279,23 +279,3 @@
       (is (= (harness/launch-argv d {:cli-args ["x"]})
              (harness/launch-argv d {:playbook-dir "/d" :cli-args ["x"]}))
           (:label d)))))
-
-
-(deftest subprocess-env-scrub-adds-codex-flag-only
-  (testing "Codex gets the scrub flag after its fixed args, before defaults and CLI args"
-    (is (= ["codex" "-c" "check_for_update_on_startup=false"
-            "-c" "shell_environment_policy.ignore_default_excludes=false"
-            "--full-auto" "exec"]
-           (argv :codex {:subprocess-env-scrub? true
-                         :default-args ["--full-auto"]
-                         :cli-args ["exec"]}))))
-  (testing "off or absent, every argv is unchanged"
-    (doseq [d harness/registry]
-      (is (= (harness/launch-argv d {:cli-args ["x"]})
-             (harness/launch-argv d {:subprocess-env-scrub? false :cli-args ["x"]}))
-          (:label d))))
-  (testing "no other harness changes its argv"
-    (doseq [d (remove #(= :codex (:id %)) harness/registry)]
-      (is (= (harness/launch-argv d {:skip-permissions? true :cli-args ["x"]})
-             (harness/launch-argv d {:skip-permissions? true :subprocess-env-scrub? true :cli-args ["x"]}))
-          (:label d)))))

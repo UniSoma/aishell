@@ -327,14 +327,12 @@
   [config state playbook-dir]
   (let [harness-args (get config :harness_args {})
         skip-perms? (harness/skip-permissions?
-                     (System/getenv harness/skip-permissions-env-var))
-        scrub? (cfg/resolve-subprocess-env-scrub config)]
+                     (System/getenv harness/skip-permissions-env-var))]
     (->> (harness/alias-emitters)
          (keep (fn [{:keys [id subcommand state-key] :as descriptor}]
                  (when (get state state-key)
                    (let [argv (harness/launch-argv descriptor
                                                    {:skip-permissions? skip-perms?
-                                                    :subprocess-env-scrub? scrub?
                                                     :playbook-dir playbook-dir
                                                     :default-args (get harness-args id [])})]
                      (when (or (get-in descriptor [:alias :always?]) (next argv))
@@ -619,14 +617,12 @@
          (apply concat))))
 
 (defn- build-harness-runtime-env-args
-  "Build fixed -e flags declared by enabled harnesses: each one's
-   `:runtime-env`, then its subprocess scrub env when `scrub?` is true.
-   Applied after ordinary config env so aishell-owned runtime policy wins
-   unless the user deliberately overrides it through the low-level
-   docker_args escape hatch."
-  [state scrub?]
+  "Build fixed -e flags declared by enabled harnesses. Applied after ordinary
+   config env so aishell-owned runtime policy wins unless the user deliberately
+   overrides it through the low-level docker_args escape hatch."
+  [state]
   (into []
-        (comp (mapcat #(harness/runtime-env % {:subprocess-env-scrub? scrub?}))
+        (comp (mapcat :runtime-env)
               (mapcat (fn [[var value]] ["-e" (str var "=" value)])))
         (harness/enabled-harnesses state)))
 
@@ -702,12 +698,11 @@
 (defn- build-docker-args-internal
   "Build the docker run argument vector shared by build-docker-args and
    build-docker-args-for-exec. Exits through output/error on a refused entry,
-   an invalid security_profile or subprocess_env_scrub, an error in the
-   Playbook plan, a Playbook pin it cannot fetch or a host folder it cannot
-   create. Fetches missing Playbook pins into the Playbook cache, prints the
-   Playbook plan's warnings, creates its missing host folders and stamps the
-   last use of its cached pins before building, and leaves out the `mounts`
-   entries the plan drops."
+   an error in the Playbook plan, a Playbook pin it cannot fetch or a host
+   folder it cannot create. Fetches missing Playbook pins into the Playbook
+   cache, prints the Playbook plan's warnings, creates its missing host
+   folders and stamps the last use of its cached pins before building, and
+   leaves out the `mounts` entries the plan drops."
   [{:keys [project-dir image-tag config state git-identity skip-pre-start skip-interactive container-name tty-flags harness-volume-name unsafe-docker-args]}]
   ;; Refuse before anything below creates host config paths
   (validation/check-refused-entries! (refused-entries config) unsafe-docker-args)
@@ -720,7 +715,6 @@
         _ (playbook/record-use! plan)
         mounts (seq (remove (set (:dropped-mounts plan)) (:mounts config)))
         security-args (build-security-args (cfg/resolve-security-profile config))
-        scrub? (cfg/resolve-subprocess-env-scrub config)
         uid (get-uid)
         gid (get-gid)
         container-home (util/container-home home)]
@@ -789,7 +783,7 @@
           (into (build-env-args (:env config))))
 
         ;; Harness-owned runtime environment overrides ordinary config env
-        (into (build-harness-runtime-env-args state scrub?))
+        (into (build-harness-runtime-env-args state))
 
         ;; Playbook env after config env, so config cannot override it
         (into (build-playbook-env-args plan state))

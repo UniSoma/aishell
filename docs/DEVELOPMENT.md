@@ -267,7 +267,6 @@ Optional keys, each read by one derivation unless its row names more:
 | `:credentials-file-env` | env var naming a host credentials file to mount read-only |
 | `:env-passthrough` | host env vars forwarded when set, in declared order |
 | `:runtime-env` | fixed env entries applied when enabled; they override config `env` and lose only to `docker_args` ([ADR 0008](adr/0008-harness-owned-runtime-environment-precedence.md)) |
-| `:subprocess-env-scrub` | what the `subprocess_env_scrub` config key adds when on, so the harness strips credential-named variables from its tool children: `{:runtime-env {…}}`, read by `harness/runtime-env`, or `{:fixed-args […]}`, read by `launch-argv` after `:fixed-args` |
 
 Keep `:env-passthrough` to variables the harness itself defines. Broad
 credentials such as `GITHUB_TOKEN` stay an explicit opt-in through the

@@ -4,9 +4,8 @@
 
    A descriptor is pure data, with no functions. It records one Harness's identity,
    canonical label, state and version keys, capabilities, install source,
-   config paths, own skills folder, passthrough environment variables,
-   fixed runtime environment policy and the subprocess credential scrub its
-   `subprocess_env_scrub` config key turns on. Capabilities are presence-based: no `:alias` key means
+   config paths, own skills folder, passthrough environment variables and
+   fixed runtime environment policy. Capabilities are presence-based: no `:alias` key means
    no shell alias, no `:config-paths` means nothing to mount.
 
    The rest of this namespace derives from the registry (lookups, setup flag
@@ -46,10 +45,6 @@
 ;;                             config `env` < `:runtime-env` < `docker_args`
 ;;                             (ADR 0008), so aishell keeps update ownership
 ;;                             while `docker_args` stays the escape hatch
-;;   :subprocess-env-scrub     what the `subprocess_env_scrub` config key adds
-;;                             when on, so the harness strips credential-named
-;;                             variables from its tool children:
-;;                             {:runtime-env {"VAR" "value"}} or {:fixed-args […]}
 ;; ---------------------------------------------------------------------------
 
 (def registry
@@ -67,8 +62,7 @@
                    {:path [".claude.json"] :type :file}]
     :skills-path [".claude" "skills"]
     :env-passthrough ["ANTHROPIC_API_KEY"]
-    :runtime-env {"DISABLE_AUTOUPDATER" "1"}
-    :subprocess-env-scrub {:runtime-env {"CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" "1"}}}
+    :runtime-env {"DISABLE_AUTOUPDATER" "1"}}
 
    {:id :opencode
     :label "OpenCode"
@@ -93,8 +87,7 @@
     :install {:kind :npm :package "@openai/codex"}
     :config-paths [{:path [".codex"] :type :dir}]
     :skills-path [".codex" "skills"]
-    :env-passthrough ["OPENAI_API_KEY" "CODEX_API_KEY"]
-    :subprocess-env-scrub {:fixed-args ["-c" "shell_environment_policy.ignore_default_excludes=false"]}}
+    :env-passthrough ["OPENAI_API_KEY" "CODEX_API_KEY"]}
 
    {:id :copilot
     :label "GitHub Copilot CLI"
@@ -229,35 +222,22 @@
 ;; The argv interpreter
 ;; ---------------------------------------------------------------------------
 
-(defn runtime-env
-  "The fixed runtime environment `descriptor` sets in its Sandbox, as
-   [var value] pairs: its `:runtime-env`, then, when `subprocess-env-scrub?`
-   is true, the env its `:subprocess-env-scrub` adds."
-  [descriptor {:keys [subprocess-env-scrub?]}]
-  (cond-> (vec (:runtime-env descriptor))
-    subprocess-env-scrub? (into (get-in descriptor [:subprocess-env-scrub :runtime-env]))))
-
 (defn launch-argv
   "Final launch argv for `descriptor` under the given runtime inputs:
 
-     :skip-permissions?      whether the skip-permissions override is in effect
-     :subprocess-env-scrub?  whether the `subprocess_env_scrub` config key is
-                             on, which adds the descriptor's scrub args after
-                             its fixed args
-     :playbook-dir           the extra directory, whose .claude/skills links to
-                             ~/.agents/skills, for a harness that reads Playbook
-                             Skills only through one, or nil
-     :default-args           `harness_args` defaults from config
-     :cli-args               arguments the user passed on the command line
+     :skip-permissions?  whether the skip-permissions override is in effect
+     :playbook-dir       the extra directory, whose .claude/skills links to
+                         ~/.agents/skills, for a harness that reads Playbook
+                         Skills only through one, or nil
+     :default-args       `harness_args` defaults from config
+     :cli-args           arguments the user passed on the command line
 
    Config defaults precede CLI args so that CLI args win by position."
-  [descriptor {:keys [skip-permissions? subprocess-env-scrub? playbook-dir default-args cli-args]}]
+  [descriptor {:keys [skip-permissions? playbook-dir default-args cli-args]}]
   (let [{:keys [subcommand fixed-args skip-permissions-flag add-dir-flag]} descriptor
-        scrub-args (get-in descriptor [:subprocess-env-scrub :fixed-args])
         prefix (cond-> [subcommand]
                  (and skip-permissions? skip-permissions-flag) (conj skip-permissions-flag)
                  (seq fixed-args) (into fixed-args)
-                 (and subprocess-env-scrub? (seq scrub-args)) (into scrub-args)
                  ;; One token: Claude's --add-dir takes several values, so a separate
                  ;; value would let it swallow the user's prompt or subcommand
                  (and playbook-dir add-dir-flag) (conj (str add-dir-flag "=" playbook-dir)))]
