@@ -1,16 +1,15 @@
 ---
 id: aix-01m8q49ap7bd
 title: Writable folder Playbooks and new Skills
-status: open
+status: in_progress
 type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:01.822572628Z'
-updated: '2026-12-01T01:24:26.879791128Z'
+updated: '2026-12-01T01:34:58.934458634Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
-- settled
 acceptance:
 - title: 'writable: true mounts each Skill whose real path lies inside its Playbook''s real skills/ folder read-write; on a git Playbook it is refused'
   done: false
@@ -43,6 +42,8 @@ deps:
 Playbooks: pinned, declared Skills for every Sandbox (aix-01m8q3rdwhj4)
 
 ## Description
+
+
 
 
 
@@ -109,6 +110,13 @@ Assumed (refine --auto, 2026-12-01T01:25Z, after c28280c):
 - The project mount's container path is the project folder on Unix and `/workspace` on Windows (`aishell.docker.run`); `:owned-dirs` reads it from `resolve`'s project folder through `util/container-home`'s rule, beside `covering-binds`.
 - The entrypoint warning goes to stderr as "aishell: cannot make <folder> owned by the Sandbox user; skipping" and the block never fails the start.
 
+Open (land, 2026-12-01T01:35Z), found by the cold skeptic; needs the user. Real paths resolved once do not stop a swap made after the check. A writable Skill folder (`skills/<own>`) and a writable Playbook's `skills/` sit in folders the Sandbox can write, and Docker follows a link in a bind source when the container starts. An agent in a running Sandbox A that loops `mv own own.d; ln -s / own; …; mv own.d own` inside `/aishell/playbooks/<name>/skills` gets host `/` mounted read-write at `~/.agents/skills/own` in Sandbox B when the user starts B and Docker mounts in the moment the link is there. The same race reaches read-only Skills that sit under a writable or project-local `skills/` (a read-only leak; already true today for folder Playbooks inside the project). The Docker half is reasoned, not run (no Docker in the sandbox); the check-time half was reproduced against `resolve` (77 of 2628 calls marked a cache Skill writable) and is fixed in the saved patch: Skills are listed from, and compared with, the `skills/` real path resolved once. The settled rule ("All Playbook mounts pass real paths resolved once") does not cover a swap after resolution.
+
+Options:
+- (a) Recommended. A writable Playbook's Skills are not bind sources of their own: aishell mounts only its `skills/` folder at `/aishell/playbooks/<name>/skills`, and the entrypoint links each of its Skills into `~/.agents/skills` (the `ln -s` bridge the docs already describe). Criterion 1 becomes "delivers each Skill read-write through the writable `skills/` mount". Cost: OpenCode following a linked Skill folder (host check 3) then decides whether OpenCode sees writable Skills at all, so the check gates this ticket instead of being a doc note. The `skills/` bind source stays open to the same race when the Playbook root lies under the project folder or another read-write bind; closing that too would deliver such a writable Playbook read-only, keeping the global `~/.agents` case.
+- (b) Keep per-Skill mounts and accept the race under the epic's Trust decision ("declaring one means trusting it"); narrow the CONFIGURATION.md claim to "aishell checks the real paths at the start; a link swapped in between that check and Docker's mount is not caught".
+- (c) Writable Playbooks get only the `/aishell/playbooks/<name>/skills` mount; their Skills in `~/.agents/skills` stay `:ro` mounts, edited through the writable path. The race still leaks read-only.
+
 
 ## Notes
 
@@ -131,3 +139,7 @@ amendment stop on: writable: true mounts each Skill read-write; on a git Playboo
 **2026-12-01T01:20:02.305715444Z**
 
 Set aside (land, 2026-12-01T01:20Z): the work is saved in wip/land/land-aix-01m8q49ap7bd.patch (made on 0819230; the earlier patch is kept as wip/land/land-aix-01m8q49ap7bd.5c689cf.patch). It adds the two settled rules (Skills whose real path lies outside their Playbook's real skills/ mount :ro; unsafe writable names are refused, checked after duplicates collapse) and shows writable Playbooks in aishell check. Every criterion passed its focused tests (playbook 46, check 24, run-playbook 12, templates 3) and clj-kondo was clean. The cold skeptic found that a skills/ folder which is itself a link moves the read-write mounts to its target (the Playbook cache, a Harness skills folder, or any host folder such as /var/run). That is a security finding against added lines and the fix picks between designs, so it is written under Decisions as an open decision.
+
+**2026-12-01T01:34:58.934458634Z**
+
+Set aside (land, 2026-12-01T01:35Z): the work is saved in wip/land/land-aix-01m8q49ap7bd.patch (made on b13105a; the previous patch is kept as wip/land/land-aix-01m8q49ap7bd.0819230.patch). It adds the read-only fallback for a writable Playbook whose skills/ is a link, is not directly under its real root or lies in the Playbook cache; real paths for every Playbook mount, with Skills listed from and compared with the skills/ real path resolved once; the project mount as a covering bind for owned-dirs; a warning instead of a stop when the entrypoint chown fails; and the docs/ARCHITECTURE.md row. Focused tests passed (playbook 49, run-playbook 13, templates 4, check 24, run 50) and clj-kondo was clean. The cold skeptic found that a Skill folder in a writable skills/ can be swapped for a link after the check, and Docker then mounts the link's target read-write in the next Sandbox. That is a security finding against added lines and the fix picks between designs, so it is written under Decisions as an open decision.
