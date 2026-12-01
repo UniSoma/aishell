@@ -6,7 +6,7 @@ type: task
 priority: 2
 mode: afk
 created: '2026-12-01T02:29:41.326192768Z'
-updated: '2026-12-01T15:37:31.133985911Z'
+updated: '2026-12-01T15:37:43.001023117Z'
 tags:
 - ready-for-agent
 acceptance:
@@ -29,8 +29,6 @@ links:
 ---
 
 ## Description
-
-
 
 ### Problem
 
@@ -122,14 +120,15 @@ Each folder Playbook's root (or its real `skills/` folder) is bound once, read-o
   >   outside the Playbook passes them and shows as a dangling entry in the
   >   Sandbox.
 
+- Refuse a Playbook name outside the Agent Skills name rule (lowercase a-z, 0-9 and `-`, the rule `agent-skills-name?` in `src/aishell/playbook.clj` already applies to Skill folder names). This covers the default name (the folder or repo basename) too, since the name becomes the path segment in `/aishell/playbooks/<name>` ("(1a)", user, 2026-12-01T15:30Z: "agree on the recommendations for aix-01m8qpzeteee"). Rejected: (b) refuse only names holding `/`, `:`, `,`, `.` or `..`; (c) an encoded or index-based path segment, which departs from the approved ADR text.
+- The worktree `.git` hole (the project's `.git` file sits in the read-write project mount and `detect-worktree-git-dir` follows it, so an agent can point the next start's read-write git mount at a host repository outside the project) is filed as the separate bug aix-01m8s420hahn, outside this slice ("(2a)", user, 2026-12-01T15:30Z). Rejected: (b) bring it into this slice.
+
 Open for refine:
 
 - Whether git Playbooks move to the same delivery for uniformity.
 - Whether to bind the Playbook root or its resolved `skills/` folder, and the container-only path.
 - Residual: the root bind itself can still be swapped when the Playbook folder lies inside a writable mount of a running Sandbox (the recipe mounts `~/my-skills` rw, but not its parent). Decide whether aishell warns about that layout.
 - Confirm Claude follows a linked Skill entry inside `~/.agents/skills`: Claude reads it through its `--add-dir` `.claude/skills` link (host check 2 passed for a linked `.claude/skills`); a linked Skill entry inside it is documented to work for personal skills but is untested here.
-
-
 
 ## Notes
 
