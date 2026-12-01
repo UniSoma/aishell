@@ -650,12 +650,15 @@
 (defn- build-playbook-args
   "Build the docker run mounts for a Playbook plan: a container-only tmpfs at
    ~/.agents/skills and one read-only mount per Skill inside it. The tmpfs
-   sets no tmpfs-mode: Docker's default 1777 lets the Sandbox user link new
-   Skills into it. Empty when the plan has no Skills."
+   sets tmpfs-mode=1777 so the Sandbox user can link new Skills into it.
+   Without a mode, runc gives the tmpfs the mode of an existing mountpoint,
+   such as the skills/ folder made under a host bind of ~/.agents (0755 under
+   the usual umask), which the Sandbox user cannot write.
+   Empty when the plan has no Skills."
   [plan home]
   (if-let [skills (seq (:skills plan))]
     (let [target (playbook/skills-target home)]
-      (into ["--mount" (str "type=tmpfs,destination=" target)]
+      (into ["--mount" (str "type=tmpfs,destination=" target ",tmpfs-mode=1777")]
             (mapcat (fn [{:keys [name host-path]}]
                       ["-v" (str (normalize-mount-source host-path) ":" target "/" name ":ro")])
                     skills)))

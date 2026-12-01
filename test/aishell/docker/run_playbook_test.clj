@@ -71,10 +71,10 @@
           (testing (str "the " (name builder) " argv")
             (let [argv (:argv (build-outcome builder home project {:playbooks ["pb"]} {:with-claude true}))
                   idx (fn [s] (.indexOf ^java.util.List argv s))]
-              (testing "the tmpfs sets no tmpfs-mode, so Docker's default 1777 lets the Sandbox user ln -s into it"
-                (is (= [(str "type=tmpfs,destination=" target)] (flag-values argv "--mount"))))
+              (testing "the tmpfs sets tmpfs-mode=1777, so the Sandbox user can ln -s into it even over a host skills/ folder"
+                (is (= [(str "type=tmpfs,destination=" target ",tmpfs-mode=1777")] (flag-values argv "--mount"))))
               (is (some #{(str alpha ":" target "/alpha:ro")} (flag-values argv "-v")))
-              (is (< (idx (str "type=tmpfs,destination=" target))
+              (is (< (idx (str "type=tmpfs,destination=" target ",tmpfs-mode=1777"))
                      (idx (str alpha ":" target "/alpha:ro"))))
               (is (some #{"AISHELL_CLAUDE_ADD_DIR=/aishell/claude-playbooks"} argv)))))
         (testing "claude's alias carries --add-dir"

@@ -1,23 +1,24 @@
 ---
 id: aix-01m8rk6cdddk
 title: Set tmpfs-mode=1777 on the container-only ~/.agents/skills
-status: open
+status: closed
 type: bug
 priority: 2
 mode: afk
 created: '2026-12-01T10:42:48.365370304Z'
-updated: '2026-12-01T10:43:14.473589445Z'
+updated: '2026-12-01T10:46:54.801214359Z'
+closed: '2026-12-01T10:46:54.801214359Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
 - settled
 acceptance:
 - title: The Playbook argv's tmpfs --mount carries tmpfs-mode=1777, pinned by a test
-  done: false
+  done: true
 - title: The no-Playbook argv is unchanged
-  done: false
+  done: true
 - title: The build-playbook-args docstring says why the mode is set explicitly, and no doc or CHANGELOG line claims Docker's default 1777
-  done: false
+  done: true
 ---
 
 ## Description
@@ -54,3 +55,8 @@ Settled by the user (2026-12-01T10:42Z, "yes"):
 
 The host rerun of check 1 cases B and D is already on the epic's (aix-01m8q3rdwhj4) close criteria; it is not a criterion here.
 
+## Notes
+
+**2026-12-01T10:46:54.801214359Z**
+
+The Playbook tmpfs at ~/.agents/skills now sets tmpfs-mode=1777, so the Sandbox user can ln -s into it even when a mounts bind of ~/.agents left a 0755 host skills/ folder at the mountpoint; docstring and test updated, no doc carried the old claim.
