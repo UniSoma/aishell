@@ -6,7 +6,7 @@ type: bug
 priority: 2
 mode: afk
 created: '2026-11-30T23:34:00.491333521Z'
-updated: '2026-12-01T12:06:20.351016216Z'
+updated: '2026-12-01T12:24:54.717333038Z'
 closed: '2026-12-01T12:06:20.351016216Z'
 tags:
 - ready-for-agent
@@ -20,6 +20,8 @@ acceptance:
   done: true
 - title: Every other path that passes Harness keys to docker (exec, alias, attach) emits names only, or is confirmed to pass none.
   done: true
+links:
+- aix-01m8rs1azx1v
 ---
 
 ## Description
