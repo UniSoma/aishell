@@ -126,7 +126,7 @@ A versioned source of artifacts a project or user declares in config so they app
 _Avoid_: skill pack, bundle, library, repo (a Playbook may be a folder)
 
 **Skill**:
-One artifact a **Playbook** carries: a folder holding a `SKILL.md` and its supporting files, named by its folder, that every enabled **Harness** in the **Sandbox** can discover.
+One artifact a **Playbook** carries: a folder holding a `SKILL.md` and its supporting files, named by its folder under the Agent Skills name rule, that every enabled **Harness** in the **Sandbox** can discover.
 _Avoid_: plugin, command, prompt
 
 **Playbook pin**:
