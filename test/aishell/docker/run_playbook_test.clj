@@ -71,7 +71,8 @@
           (testing (str "the " (name builder) " argv")
             (let [argv (:argv (build-outcome builder home project {:playbooks ["pb"]} {:with-claude true}))
                   idx (fn [s] (.indexOf ^java.util.List argv s))]
-              (is (= [(str "type=tmpfs,destination=" target)] (flag-values argv "--mount")))
+              (testing "the tmpfs sets no tmpfs-mode, so Docker's default 1777 lets the Sandbox user ln -s into it"
+                (is (= [(str "type=tmpfs,destination=" target)] (flag-values argv "--mount"))))
               (is (some #{(str alpha ":" target "/alpha:ro")} (flag-values argv "-v")))
               (is (< (idx (str "type=tmpfs,destination=" target))
                      (idx (str alpha ":" target "/alpha:ro"))))
@@ -154,15 +155,16 @@
 
 
 (defn- git-playbook-repo!
-  "A file:// git repo under `parent` holding Skill alpha. Returns url#sha."
-  [parent]
+  "A file:// git repo under `parent` holding Skill alpha, or the Skill
+   folders named in `folders`. Returns url#sha."
+  [parent & folders]
   (let [dir (str (fs/path parent "pb-repo"))
         git (fn [& args]
               (let [{:keys [exit out err]} (apply p/shell {:dir dir :out :string :err :string :continue true}
                                                   "git" "-c" "user.email=t@t" "-c" "user.name=t" args)]
                 (when-not (zero? exit) (throw (ex-info err {})))
                 (str/trim out)))]
-    (write-skill! dir "alpha")
+    (run! #(write-skill! dir %) (or (seq folders) ["alpha"]))
     (git "init" "-q")
     (git "add" "-A")
     (git "commit" "-q" "-m" "one")
@@ -183,6 +185,31 @@
           (let [again (build-outcome :exec home project {:playbooks [entry]} {})]
             (is (boolean (:argv again)))
             (is (not (str/includes? (:error again) "Fetching")))))))))
+
+(deftest a-git-playbook-skill-name-breaking-the-agent-skills-rule-stops-every-start-path
+  (with-home-and-project
+    (fn [home project]
+      (doseq [bad ["a:b" "a\r\nb"]
+              :let [entry (git-playbook-repo! (str (fs/path project (str (hash bad)))) "alpha" bad)]
+              builder [:sandbox :exec]]
+        (testing (str (pr-str bad) " in the " (name builder) " build")
+          (let [{:keys [argv error]} (build-outcome builder home project {:playbooks [entry]} {})]
+            (is (nil? argv))
+            (is (str/includes? (str error) (str (pr-str bad) " breaks the Agent Skills name rule")))
+            (is (not (str/includes? (str error) "\r")))))))))
+
+(deftest a-tilde-in-a-mounts-container-path-is-the-container-home
+  (with-home-and-project
+    (fn [home project]
+      (let [ssh (fs/path home ".ssh")]
+        (fs/create-dirs ssh)
+        (spit (str (fs/path ssh "id_ed25519_deploy")) "")
+        (doseq [builder [:sandbox :exec]]
+          (testing (str "the " (name builder) " argv")
+            (let [{:keys [argv]} (build-outcome builder home project
+                                                {:mounts ["~/.ssh/id_ed25519_deploy:~/.ssh/id_ed25519:ro"]} {})]
+              (is (some #{(str home "/.ssh/id_ed25519_deploy:" home "/.ssh/id_ed25519:ro")}
+                        (flag-values argv "-v"))))))))))
 
 (deftest git-playbook-errors-stop-every-start-path
   (with-home-and-project
@@ -217,6 +244,13 @@
                                                       {:with-codex true})]
               (is (not-any? #{(str host-skills ":" target)} (flag-values argv "-v")))
               (is (str/includes? error "mounts entry ~/.agents/skills is left out")))))
+        (testing "a container path written with ~ is the same target"
+          (fs/create-dirs (fs/path home "elsewhere"))
+          (let [{:keys [argv error]} (build-outcome :sandbox home project
+                                                    {:playbooks ["pb"] :mounts ["~/elsewhere:~/.agents/skills"]}
+                                                    {:with-codex true})]
+            (is (not-any? #(str/ends-with? % (str ":" target)) (flag-values argv "-v")))
+            (is (str/includes? error "mounts entry ~/elsewhere:~/.agents/skills is left out"))))
         (testing "without Playbooks the mount stays"
           (let [{:keys [argv]} (build-outcome :sandbox home project {:mounts ["~/.agents/skills"]} {})]
             (is (some #{(str host-skills ":" target)} (flag-values argv "-v")))))))))

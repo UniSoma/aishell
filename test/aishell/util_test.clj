@@ -82,3 +82,21 @@
              "${P:?x}:7888" "${1P}:7888"]]
     (testing s
       (is (= {:value s} (util/expand-env-refs s {"P" "9999" "1P" "9999"}))))))
+
+
+(deftest mount-dest-expands-a-leading-tilde-to-the-container-home
+  (with-redefs [util/get-home (constantly "/h/me")]
+    (testing "on Unix the container home is the host home"
+      (with-redefs [fs/windows? (constantly false)]
+        (is (= "/h/me" (util/mount-dest "/src" "~")))
+        (is (= "/h/me/.ssh/id" (util/mount-dest "/src" "~/.ssh/id")))
+        (is (= "/h/me/.ssh/id:ro" (util/mount-dest "/src" "~/.ssh/id:ro")))
+        (is (= "/h/me:ro" (util/mount-dest "/src" "~:ro")))))
+    (testing "on Windows it is /home/developer"
+      (with-redefs [fs/windows? (constantly true)]
+        (is (= "/home/developer/.ssh/id:ro" (util/mount-dest "/src" "~/.ssh/id:ro")))))
+    (testing "other forms stay as written"
+      (with-redefs [fs/windows? (constantly false)]
+        (is (= "/data" (util/mount-dest "/src" "/data")))
+        (is (= "~user/x" (util/mount-dest "/src" "~user/x")))
+        (is (= "$HOME/x" (util/mount-dest "/src" "$HOME/x")))))))

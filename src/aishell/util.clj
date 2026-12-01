@@ -147,12 +147,13 @@
 (defn mount-dest
   "Container path for a `mounts` entry with host `source` (already expanded)
    and `dest` as written, which may be nil. An explicit dest is the user's
-   container path and is trusted as written; a source-only entry mounts at the
-   same path on Unix and under /home/developer on Windows."
+   container path and is trusted as written, except that a ~ alone or before
+   / or : becomes the container home; a source-only entry mounts at the same
+   path on Unix and under /home/developer on Windows."
   [source dest]
   (cond
-    dest dest
-    (fs/windows?) (str "/home/developer/" (fs/file-name source))
+    dest (str/replace dest #"^~(?=[/:]|$)" (str/re-quote-replacement (container-home (get-home))))
+    (fs/windows?) (str (container-home (get-home)) "/" (fs/file-name source))
     :else source))
 
 (defn config-dir

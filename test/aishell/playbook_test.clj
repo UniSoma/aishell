@@ -72,6 +72,49 @@
         (is (str/includes? (first errors) "other-name")))
       (finally (fs/delete-tree home) (fs/delete-tree project)))))
 
+(deftest a-skill-folder-name-breaking-the-agent-skills-rule-is-an-error-naming-the-skill
+  (let [home (temp-dir) project (temp-dir) pb (str (fs/path project "pb"))
+        refused ["Upper" "a:b" "a\rb" "a\nb" "-lead" "trail-" "a--b" (apply str (repeat 65 "a"))
+                 (str "x" (char 27) "]0;t" (char 7))]]
+    (try
+      (doseq [n refused] (write-skill! pb n (skill-md n)))
+      (let [{:keys [errors skills]} (resolve-in {:playbooks ["pb"]} home project)]
+        (is (empty? skills))
+        (is (= (count refused) (count errors)))
+        (doseq [n refused]
+          (testing (pr-str n)
+            (is (some #(and (str/includes? % "Agent Skills name rule")
+                            (str/includes? % (subs n 0 1)))
+                      errors))))
+        (testing "each name shows quoted"
+          (doseq [n (take 8 refused)]
+            (is (some #(str/includes? % (pr-str n)) errors))))
+        (testing "a character outside printable ASCII reaches the message only escaped"
+          (is (not-any? #(re-find #"[^\x20-\x7e]" %) errors))
+          (is (some #(str/includes? % "\\u001b]0;t\\u0007") errors))))
+      (finally (fs/delete-tree home) (fs/delete-tree project)))))
+
+(deftest a-skills-filter-naming-a-folder-that-breaks-the-name-rule-is-an-error
+  (let [home (temp-dir) project (temp-dir) pb (str (fs/path project "pb"))]
+    (try
+      (write-skill! pb "Upper" (skill-md "Upper"))
+      (write-skill! pb "alpha" (skill-md "alpha"))
+      (let [{:keys [errors skills]} (resolve-in {:playbooks [{:source "pb" :skills ["Upper"]}]} home project)]
+        (is (empty? skills))
+        (is (= 1 (count errors)))
+        (is (str/includes? (first errors) "\"Upper\" breaks the Agent Skills name rule")))
+      (finally (fs/delete-tree home) (fs/delete-tree project)))))
+
+(deftest a-skill-folder-name-within-the-agent-skills-rule-is-delivered
+  (let [home (temp-dir) project (temp-dir) pb (str (fs/path project "pb"))
+        accepted ["a" "a-1" "x9" (apply str (repeat 64 "a"))]]
+    (try
+      (doseq [n accepted] (write-skill! pb n (skill-md n)))
+      (let [{:keys [errors skills]} (resolve-in {:playbooks ["pb"]} home project)]
+        (is (empty? errors))
+        (is (= (sort accepted) (sort (map :name skills)))))
+      (finally (fs/delete-tree home) (fs/delete-tree project)))))
+
 (deftest a-folder-playbook-lists-its-skills
   (let [home (temp-dir) project (temp-dir) pb (str (fs/path project "pb"))]
     (try

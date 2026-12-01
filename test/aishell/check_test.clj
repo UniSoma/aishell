@@ -273,7 +273,8 @@
                                                #(doseq [s ["alpha" "beta"]] (skill! (fs/path % "pb") s)))]
     (is (not= :fail result))
     (is (str/includes? out "Playbooks"))
-    (is (str/includes? out (str "pb: " (fs/path project "pb") " (read-only)")))
+    (is (str/includes? out (str "pb: " (fs/path project "pb") "\n")))
+    (is (not (re-find #"\((read-only|writable)\)" out)))
     (is (str/includes? out "Skills: alpha, beta"))))
 
 (deftest playbooks-check-shows-an-uncached-pin-as-will-fetch-without-git
@@ -285,7 +286,7 @@
                                    p/process boom]
                        (playbooks-report {:playbooks [(str "file:///nowhere/pb.git#" sha)]}))]
     (is (not= :fail result))
-    (is (str/includes? out (str "pb: file:///nowhere/pb.git#" sha " (read-only)")))
+    (is (str/includes? out (str "pb: file:///nowhere/pb.git#" sha "\n")))
     (is (str/includes? out "will fetch on start"))))
 
 (deftest playbooks-check-fails-on-errors-and-shows-warnings
@@ -293,6 +294,10 @@
     (let [[result out] (playbooks-report {:playbooks ["missing"]})]
       (is (= :fail result))
       (is (str/includes? out "Playbook missing not found"))))
+  (testing "a Skill folder name breaking the Agent Skills name rule fails the check"
+    (let [[result out] (playbooks-report {:playbooks ["pb"]} #(skill! (fs/path % "pb") "Upper"))]
+      (is (= :fail result))
+      (is (str/includes? out "\"Upper\" breaks the Agent Skills name rule"))))
   (testing "a folder without skills/ warns and passes"
     (let [[result out] (playbooks-report {:playbooks ["empty"]} #(fs/create-dirs (fs/path % "empty")))]
       (is (not= :fail result))

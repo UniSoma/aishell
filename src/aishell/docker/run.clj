@@ -87,7 +87,8 @@
    Supports:
    - source-only: ~/.ssh (same path on Unix, /home/developer/<name> on Windows)
    - source:dest: /host/path:/container/path (trust user's dest)
-   Expands ~ and $HOME in source paths. Warns if source doesn't exist.
+   Expands ~ and $HOME in source paths, and a ~ alone or before / or : in
+   dest to the container home. Warns if source doesn't exist.
    Normalizes source paths for Docker Desktop on Windows."
   [mounts]
   (when (seq mounts)
@@ -648,8 +649,9 @@
 
 (defn- build-playbook-args
   "Build the docker run mounts for a Playbook plan: a container-only tmpfs at
-   ~/.agents/skills and one read-only mount per Skill inside it. Empty when
-   the plan has no Skills."
+   ~/.agents/skills and one read-only mount per Skill inside it. The tmpfs
+   sets no tmpfs-mode: Docker's default 1777 lets the Sandbox user link new
+   Skills into it. Empty when the plan has no Skills."
   [plan home]
   (if-let [skills (seq (:skills plan))]
     (let [target (playbook/skills-target home)]

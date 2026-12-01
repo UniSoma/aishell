@@ -75,14 +75,32 @@
       (when (map? parsed)
         (some-> (:name parsed) str)))))
 
+(defn- agent-skills-name?
+  "True when `s` follows the Agent Skills name rule
+   (https://agentskills.io/specification): a-z, 0-9 and -, not starting or
+   ending with -, no --, 1 to 64 characters."
+  [s]
+  (boolean (and (<= (count s) 64)
+                (re-matches #"[a-z0-9]+(-[a-z0-9]+)*" s))))
+
 (defn- check-skill
   "Either {:skill ...} or {:error msg} for Skill folder `dir` of Playbook
-   `pb`."
+   `pb`. A folder name outside the Agent Skills name rule is quoted with
+   pr-str in the error, and each character outside printable ASCII that
+   pr-str leaves becomes a \\uXXXX escape, so no control character reaches
+   the terminal raw."
   [{:keys [label name]} dir]
   (let [folder (str (fs/file-name dir))
         skill-md (fs/path dir "SKILL.md")
-        prefix (str "Playbook " label ": Skill " folder)]
+        skill-head #(str "Playbook " label ": Skill " %)
+        prefix (skill-head folder)]
     (cond
+      (not (agent-skills-name? folder))
+      {:error (str (skill-head (apply str (map #(if (<= 32 (int %) 126) % (format "\\u%04x" (int %)))
+                                               (pr-str folder))))
+                   " breaks the Agent Skills name rule: a-z, 0-9 and -, not starting or ending with -,"
+                   " no --, at most 64 characters")}
+
       (not (fs/regular-file? skill-md))
       {:error (str prefix " has no SKILL.md")}
 

@@ -165,13 +165,10 @@
           (print-status :warn (str "Mount not found: " source)))))))
 
 (defn- playbook-line
-  "Name a Playbook of a delivery plan as `check` shows it: its name, its
-   source and pin, and whether it is writable. The plan carries no :writable
-   until writable Playbooks land (aix-01m8q49ap7bd), so every Playbook reads
-   as read-only."
-  [{:keys [name kind source pin writable]}]
-  (str name ": " (if (= :git kind) (str source "#" pin) source)
-       (if writable " (writable)" " (read-only)")))
+  "Name a Playbook of a delivery plan as `check` shows it: its name, then its
+   folder, or its URL and pin."
+  [{:keys [name kind source pin]}]
+  (str name ": " (if (= :git kind) (str source "#" pin) source)))
 
 (defn- check-playbooks
   "Print the Playbooks section from the delivery plan `playbook/resolve`

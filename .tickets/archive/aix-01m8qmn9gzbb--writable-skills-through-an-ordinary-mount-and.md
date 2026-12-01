@@ -1,27 +1,28 @@
 ---
 id: aix-01m8qmn9gzbb
 title: Writable Skills through an ordinary mount, Agent Skills names, and ~ in mount paths
-status: open
+status: closed
 type: task
 priority: 2
 mode: afk
 created: '2026-12-01T01:49:11.070963829Z'
-updated: '2026-12-01T02:10:22.120977241Z'
+updated: '2026-12-01T02:22:26.927601881Z'
+closed: '2026-12-01T02:22:26.927601881Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
 - settled
 acceptance:
 - title: docs/CONFIGURATION.md documents the recipe (a folder declared under playbooks and as a source-only mounts entry; agents edit at the mount path, never through ~/.agents/skills; a new Skill linked with ln -s into ~/.agents/skills works at once and is an ordinary Playbook Skill from the next start; a folder under skills/ without a matching SKILL.md stops the next start) and the host ~/.agents note
-  done: false
+  done: true
 - title: No doc, CHANGELOG or docstring text describes writable Playbooks, the writable map key, AISHELL_PLAYBOOKS_WRITABLE or /aishell/playbooks; aishell check shows no writable or read-only label
-  done: false
+  done: true
 - title: 'A Skill folder whose name breaks the Agent Skills name rule stops the start naming the Skill, for folder and git Playbooks (refused-case tests: uppercase, '':'', CR and LF, a leading and a trailing -, --, 65 characters)'
-  done: false
+  done: true
 - title: A leading ~ in a mounts entry's explicit container path expands to the container home, so ~/.ssh/id_ed25519_deploy:~/.ssh/id_ed25519:ro mounts at <home>/.ssh/id_ed25519 read-only (argv test)
-  done: false
+  done: true
 - title: 'The Sandbox user can ln -s into ~/.agents/skills: a test pins the tmpfs --mount there with no tmpfs-mode (Docker default 1777)'
-  done: false
+  done: true
 ---
 
 ## Description
@@ -92,3 +93,7 @@ Door sweep (ingress rule: which Skill folders a Playbook delivers):
 amendment stop on: A Skill folder named x,target=/etc yields one --mount whose only target is ~/.agents/skills/x,target=/etc (refused-case test)
 
 Set aside 2026-12-01T01:59Z after the cold skeptic found a high-severity hole on a line the diff adds: a Skill name holding CR LF reaches Docker as a different source (Go's encoding/csv normalizes CR LF inside quoted fields), so a git Playbook can bind any host file the user can read; options are under ### Decisions. The work is kept in wip/land/land-aix-01m8qmn9gzbb.patch (git-ignored). Proposed amendments for the reland: this criterion's name cannot exist as a folder (a folder name has no /), so it should read x,target=etc, as the kept test does; the docs clause on a trailing space should follow the decision taken; the recipe should say that a folder under skills/ without a matching SKILL.md stops the next start (keep drafts in a dot-folder). Open for the user, outside this ticket: ADR 0014's recipe gives - ~/my-skills:~/my-skills under mounts, but util/mount-dest passes a ~ container path to Docker unexpanded, so the kept docs use the source-only - ~/my-skills.
+
+**2026-12-01T02:22:26.927601881Z**
+
+Writable Skills recipe documented (Playbook plus a mounts entry, ln -s into ~/.agents/skills, drafts in a dot-folder); Skill folder names follow the Agent Skills name rule, enforced in check-skill for folder and git Playbooks with escaped error output; a leading ~ in a mounts container path expands to the container home; writable Playbook text and aishell check's writable/read-only label removed. Skill mounts stay on -v.
