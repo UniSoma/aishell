@@ -47,7 +47,7 @@ ENV CLJ_SURGEON_CLJ_KONDO_ADMISSION=/usr/local/bin/clj-kondo-admission
 
 # >>> knot (managed) >>>
 # Prebuilt binary (bundles its own babashka runtime); the installer verifies SHA256SUMS.
-ARG KNOT_VERSION=0.15.0
+ARG KNOT_VERSION=0.16.0
 RUN curl -fsSL https://raw.githubusercontent.com/UniSoma/knot/main/install.sh \
       | KNOT_VERSION="${KNOT_VERSION}" KNOT_INSTALL_DIR=/usr/local/bin sh; \
     knot --version
