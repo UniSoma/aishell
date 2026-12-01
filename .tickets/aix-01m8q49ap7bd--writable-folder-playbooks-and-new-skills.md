@@ -1,16 +1,15 @@
 ---
 id: aix-01m8q49ap7bd
 title: Writable folder Playbooks and new Skills
-status: open
+status: in_progress
 type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:01.822572628Z'
-updated: '2026-12-01T01:11:40.637227728Z'
+updated: '2026-12-01T01:20:02.305715444Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
-- settled
 acceptance:
 - title: 'writable: true mounts each Skill whose real path lies inside its Playbook''s real skills/ folder read-write; on a git Playbook it is refused'
   done: false
@@ -87,6 +86,20 @@ Settled by the user ("All as recommended.", user, 2026-12-01T00:54Z), on the two
 - A Skill of a writable Playbook is mounted read-write only when its real path lies inside its own Playbook's real `skills/` folder; otherwise it is mounted read-only. So a symlink made in a writable `skills/` (by an agent or on the host) to a Skill of a cached pin, of another Playbook or of a Harness's own host skills folder still works, but its target is mounted `:ro`, and a git Playbook is never mounted writable. No new error. The check sits in `aishell.playbook`, on the folder branch that sets `:writable`, comparing `fs/real-path` of the Skill with that of its Playbook's `skills/`. Refused-case tests, written first: a link in a writable `skills/` to a cache Skill, to another Playbook's Skill and to a Harness host skills folder each mounts `:ro`. Door sweep door (6), a symlink inside a writable `skills/`: inside, by this check.
 - A writable Playbook whose name holds `/` or `:`, or is `.` or `..` as the whole name, is refused: a config error that names the Playbook and stops the start, checked in `playbook-of` beside the git check. Such a name would escape `/aishell/playbooks/`, collide (`a` and `a/`) or break `-v` and the `:`-joined `AISHELL_PLAYBOOKS_WRITABLE`. This replaces "this slice adds no new name rule" for writable Playbooks; a read-only Playbook's name reaches no path, so it keeps today's rules. Refused-case tests: each of the four name forms on a writable folder Playbook is refused, naming it.
 
+Open (land, 2026-12-01T01:20Z), found by the cold skeptic; needs the user. The settled rules compare a Skill with its Playbook's *real* `skills/` folder, and `:writable-folders` mounts `<path>/skills` as written, so a `skills/` folder that is itself a link moves every read-write mount to its target:
+
+- `skills -> <a pin under ~/.aishell/cache/playbooks/>` (or a Playbook root linked to a pin) mounts the cached Skills and the cache `skills/` read-write, against the rule above that a git Playbook is never mounted writable.
+- `skills -> ~/.claude/skills` makes a Harness's host skills folder writable, which the settled link rule meant to keep `:ro`.
+- `skills -> /var/run` (or `/`) with `skills: []` mounts that host folder read-write at `/aishell/playbooks/<name>/skills`, with no error and outside the `mounts` refusals (docker.sock). An agent can set this up from inside the Sandbox when the Playbook folder and `.aishell/config.yaml` sit in the project mount. Read-only Playbooks could not do this: each mount needs a `SKILL.md` named after its folder.
+- Low: the mounts pass the unresolved path, so Docker follows links again after the check (a swap between `resolve` and `docker run` gets past the check).
+
+Options:
+- (a) Recommended. A writable Playbook keeps its read-write mounts only when its `skills/` is a real folder (not a link) directly under the Playbook's real root and outside the Playbook cache; otherwise it is delivered read-only (Skills `:ro`, no `/aishell/playbooks` mount) with a warning naming the Playbook. Read-write mounts use the real paths resolved once in `resolve`. This matches the "no new error" choice for links inside `skills/`.
+- (b) The same condition is a config error that names the Playbook and stops the start.
+- (c) Keep the code as written under the epic's Trust decision ("declaring one means trusting it"), and document that a writable Playbook mounts whatever its `skills/` points to.
+
+Also open, low: `:owned-dirs` reads only `mounts` binds. When the project folder is `~`, `~/.agents` or an ancestor of it, the entrypoint runs `chown -h` on the host folder (a change under rootless Docker), and a `docker_args` `-v ...:~/.agents:ro` makes the `chown` fail under `set -e`, so the Sandbox does not start. Options: (a) recommended: count the project mount as covering, and let the entrypoint skip a `chown` that fails, with a warning; (b) only the skip-on-failure; (c) leave it.
+
 ## Notes
 
 **2026-12-01T00:16:51.944034361Z**
@@ -104,3 +117,7 @@ amendment stop on: writable: true mounts each Skill read-write; on a git Playboo
 **2026-12-01T01:10:33.857348488Z**
 
 2026-12-01T01:10Z: status reset to open by the coordinator to resume the set-aside land through refine --auto
+
+**2026-12-01T01:20:02.305715444Z**
+
+Set aside (land, 2026-12-01T01:20Z): the work is saved in wip/land/land-aix-01m8q49ap7bd.patch (made on 0819230; the earlier patch is kept as wip/land/land-aix-01m8q49ap7bd.5c689cf.patch). It adds the two settled rules (Skills whose real path lies outside their Playbook's real skills/ mount :ro; unsafe writable names are refused, checked after duplicates collapse) and shows writable Playbooks in aishell check. Every criterion passed its focused tests (playbook 46, check 24, run-playbook 12, templates 3) and clj-kondo was clean. The cold skeptic found that a skills/ folder which is itself a link moves the read-write mounts to its target (the Playbook cache, a Harness skills folder, or any host folder such as /var/run). That is a security finding against added lines and the fix picks between designs, so it is written under Decisions as an open decision.
