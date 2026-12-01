@@ -122,7 +122,7 @@ The OCI runtime Docker starts a Sandbox with — `runc` (default) or `runsc` (gV
 _Avoid_: backend, engine, isolation level
 
 **Playbook**:
-A versioned source of artifacts a project or user declares in config so they appear in every **Sandbox**: a git repository held at a **Playbook pin**, or a local folder taken as it stands, which config may make writable so the Sandbox can edit its **Skills** and add new ones on the host. Each Playbook has a name of its own among a Sandbox's Playbooks, its folder's or repository's unless config gives another. Skills are the first artifact kind; later kinds join Skill as siblings, not as new kinds of Playbook.
+A versioned source of artifacts a project or user declares in config so they appear in every **Sandbox**: a git repository held at a **Playbook pin**, or a local folder taken as it stands. A Sandbox reads a Playbook and never writes to it. Each Playbook has a name of its own among a Sandbox's Playbooks, its folder's or repository's unless config gives another. Skills are the first artifact kind; later kinds join Skill as siblings, not as new kinds of Playbook.
 _Avoid_: skill pack, bundle, library, repo (a Playbook may be a folder)
 
 **Skill**:
