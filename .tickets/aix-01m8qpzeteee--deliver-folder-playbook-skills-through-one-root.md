@@ -6,7 +6,7 @@ type: task
 priority: 2
 mode: afk
 created: '2026-12-01T02:29:41.326192768Z'
-updated: '2026-12-01T15:16:14.948230436Z'
+updated: '2026-12-01T15:37:31.133985911Z'
 tags:
 - ready-for-agent
 acceptance:
@@ -24,6 +24,8 @@ acceptance:
   done: false
 - title: 'docs/adr/0014-playbooks-pinned-by-sha-and-delivered-through-agents-skills.md carries the approved amendment verbatim (Edits A and B and the new "## Amendment: folder Playbooks are delivered through one root bind" section, as quoted under ### Decisions)'
   done: false
+links:
+- aix-01m8s420hahn
 ---
 
 ## Description
