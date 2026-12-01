@@ -6,7 +6,7 @@ type: task
 priority: 2
 mode: afk
 created: '2026-12-01T02:29:41.326192768Z'
-updated: '2026-12-01T14:42:45.928263628Z'
+updated: '2026-12-01T15:16:01.384719895Z'
 tags:
 - ready-for-agent
 - host-needed
@@ -23,9 +23,13 @@ acceptance:
   done: false
 - title: docs/CONFIGURATION.md recipe section states the guarantee
   done: false
+- title: 'docs/adr/0014-playbooks-pinned-by-sha-and-delivered-through-agents-skills.md carries the approved amendment verbatim (Edits A and B and the new "## Amendment: folder Playbooks are delivered through one root bind" section, as quoted under ### Decisions)'
+  done: false
 ---
 
 ## Description
+
+
 
 ### Problem
 
@@ -45,6 +49,77 @@ Each folder Playbook's root (or its real `skills/` folder) is bound once, read-o
 ### Decisions
 
 - Deliver folder Playbooks through one read-only root bind per Playbook plus entrypoint links into `~/.agents/skills` ("(c)", user, 2026-12-01T02:29Z). Rejected: (b) a containment check on folder Playbooks alone, which closes the link-at-check case but not the swap race; (a) a docs note only.
+- Amend ADR 0014 with this text, approved verbatim by the user ("all as recommended", user, 2026-12-01T14:45Z). Source: the Iris mandate report 2026-12-01-root-mount-land-and-env-docs-ticket-report.md, section "1) Proposed ADR 0014 amendment". If the land adds a containment check for folder Playbooks, the last bullet ("The start-time checks read the host folder...") is reworded to say such a Skill stops the start; no other wording changes.
+
+  **Edit A, opening paragraph, second sentence.** Replace:
+
+  > a container-only folder holding one mount per selected **Skill**, which hides whatever a host mount would otherwise put there.
+
+  with:
+
+  > a container-only folder holding one entry per selected **Skill** (a read-only mount for a git Playbook's Skill, a link into the Playbook's read-only root bind for a folder Playbook's), which hides whatever a host mount would otherwise put there.
+
+  **Edit B, Consequences, the writable-Skills bullet.** Replace:
+
+  > Edits made at the mount path show at once through the read-only per-Skill mounts.
+
+  with:
+
+  > Edits made at the mount path show at once through the Playbook's read-only root bind.
+
+  **New section, appended at the end of the file** (quoted here so its `##` heading stays inside this ticket section):
+
+  > ## Amendment: folder Playbooks are delivered through one root bind
+  >
+  > Each folder Playbook's root is bound once, read-only, at the container-only
+  > path `/aishell/playbooks/<name>`, where `<name>` is the Playbook's name. The
+  > entrypoint links each selected Skill into the aishell-owned folder:
+  > `~/.agents/skills/<skill>` points at `/aishell/playbooks/<name>/skills/<skill>`.
+  > Git Playbooks keep one read-only mount per Skill.
+  >
+  > The per-Skill mounts this replaces let a Sandbox reach host folders outside
+  > any Playbook. Docker resolves each `-v` source on the host when it mounts it.
+  > In the writable-Skills recipe above, an agent can change `skills/` on the
+  > host, so:
+  >
+  > - **Swap race.** An agent in a running Sandbox replaces a checked Skill folder
+  >   with a link, for example to `~/.ssh`, between aishell's check and the
+  >   `docker run` of a second Sandbox. The second Sandbox gets that host folder.
+  > - **Link at check time.** A Skill that is already a link to a folder outside
+  >   the Playbook is delivered too. Git Playbooks reject this through their
+  >   containment check; folder Playbooks had none.
+  >
+  > With one root bind, Docker resolves a single host path per Playbook, and every
+  > link under `skills/` resolves inside the container. A link to a host path that
+  > is not mounted dangles there instead of exposing that path.
+  >
+  > - **A containment check on folder Playbooks alone (rejected).** It closes the
+  >   link at check time but not the swap race.
+  > - **A documentation note only (rejected).** It leaves both holes open.
+  > - **Bind `skills/` alone (rejected).** In the writable recipe, `skills/` lies
+  >   inside the read-write mount, so an agent can still replace it with a link
+  >   before the next start. The Playbook root is the mount itself, and an agent
+  >   cannot replace it from inside.
+  > - **Move git Playbooks to the same delivery (rejected).** A pin's checkout is
+  >   containment-checked and sits in the Playbook cache, which no Sandbox writes,
+  >   so per-Skill mounts are safe there.
+  >
+  > Consequences:
+  >
+  > - The whole Playbook folder is visible read-only at `/aishell/playbooks/<name>`,
+  >   including Skills a `skills` list leaves out and files beside `skills/`. Only
+  >   the selected Skills are linked into `~/.agents/skills`.
+  > - A Playbook root that lies inside a `mounts` source mounted read-write (a
+  >   mount of the folder above it, or of the whole home) can still be swapped
+  >   from a running Sandbox. aishell warns about that layout and goes on with
+  >   the start.
+  > - Every folder Playbook Skill in `~/.agents/skills` is a link. Harnesses that
+  >   read `~/.agents/skills` must follow a linked Skill folder: OpenCode does
+  >   (host check 3), and so does Claude Code through its `--add-dir`
+  >   `.claude/skills` link (host check 4).
+  > - The start-time checks read the host folder. A Skill that is a link leading
+  >   outside the Playbook passes them and shows as a dangling entry in the
+  >   Sandbox.
 
 Open for refine:
 
@@ -52,6 +127,8 @@ Open for refine:
 - Whether to bind the Playbook root or its resolved `skills/` folder, and the container-only path.
 - Residual: the root bind itself can still be swapped when the Playbook folder lies inside a writable mount of a running Sandbox (the recipe mounts `~/my-skills` rw, but not its parent). Decide whether aishell warns about that layout.
 - Confirm Claude follows a linked Skill entry inside `~/.agents/skills`: Claude reads it through its `--add-dir` `.claude/skills` link (host check 2 passed for a linked `.claude/skills`); a linked Skill entry inside it is documented to work for personal skills but is untested here.
+
+
 
 ## Notes
 
