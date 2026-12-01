@@ -6,7 +6,7 @@ type: task
 priority: 2
 mode: afk
 created: '2026-12-01T02:29:41.326192768Z'
-updated: '2026-12-01T12:45:24.458097218Z'
+updated: '2026-12-01T14:42:45.928263628Z'
 tags:
 - ready-for-agent
 - host-needed
@@ -70,3 +70,7 @@ Blocker: do not land until host check 3 (wip/land/playbooks-host-check-3.sh) rep
 **2026-12-01T12:45:24.361870701Z**
 
 2026-12-01T12:45Z the user settled the refine's open decisions ("agree to all as recommended"): (1) folder Playbooks only; git Playbooks keep per-Skill mounts (pins are containment-checked and never writable). (2) Bind each folder Playbook's root read-only at /aishell/playbooks/<name> and have the entrypoint link each selected Skill into ~/.agents/skills (binding skills/ alone leaves the swap race open, since in the writable recipe skills/ sits inside the read-write mount). (3) When a Playbook root lies inside a writable mounts source, warn and do not refuse. (4) Amend ADR 0014 in place, with wording the user approves before it is written. (5) Tag host-needed: a Claude check that it lists a Skill whose ~/.agents/skills entry is a link runs on the host before the land; Iris sends the script first so the ticket can land unattended once it passes. Next refine records these under ### Decisions.
+
+**2026-12-01T14:42:45.928263628Z**
+
+Host check 4 PASS (2026-12-01T13:56Z, host Linux x86_64, aishell 4.6.0 at a427669, Claude Code 2.1.333): Claude lists a Skill whose ~/.agents/skills entry is a link into a read-only bind at /aishell/playbooks/probe; the root bind is not writable; a host-absolute link inside skills/ is not readable in the Sandbox. Script: wip/land/playbooks-host-check-4.sh.
