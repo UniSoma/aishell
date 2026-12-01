@@ -1,24 +1,25 @@
 ---
 id: aix-01m8qcxs1b3g
 title: Pass Harness API keys to docker by name, not value
-status: open
+status: closed
 type: bug
 priority: 2
 mode: afk
 created: '2026-11-30T23:34:00.491333521Z'
-updated: '2026-12-01T11:58:12.552585623Z'
+updated: '2026-12-01T12:06:20.351016216Z'
+closed: '2026-12-01T12:06:20.351016216Z'
 tags:
 - ready-for-agent
 - settled
 acceptance:
 - title: The docker argv from build-api-env-args holds only Harness key names (-e KEY) for keys set on the host, never a value; a test asserts no element contains a key's value or KEY=.
-  done: false
+  done: true
 - title: Harness keys unset on the host are still skipped.
-  done: false
+  done: true
 - title: Key order is unchanged (registry order); the existing order tests in test/aishell/docker/run_test.clj are updated to the name-only form.
-  done: false
+  done: true
 - title: Every other path that passes Harness keys to docker (exec, alias, attach) emits names only, or is confirmed to pass none.
-  done: false
+  done: true
 ---
 
 ## Description
@@ -65,3 +66,7 @@ The paths that carry the keys: `build-docker-args` and `build-docker-args-for-ex
 **2026-11-30T23:34:00.687184211Z**
 
 Host check for the user (not an acceptance criterion; the sandbox has no Docker): on native Windows, confirm a name-only -e KEY reaches the container. In PowerShell: $env:AISHELL_PROBE='ok'; docker run --rm -e AISHELL_PROBE alpine sh -c 'echo $AISHELL_PROBE' (expect "ok"). Then start aishell with a Harness key set and check the key is present inside without printing it: docker exec <container> sh -c 'test -n "$ANTHROPIC_API_KEY" && echo set'.
+
+**2026-12-01T12:06:20.351016216Z**
+
+Harness passthrough variables reach docker as name-only -e KEY; docker reads values from its inherited environment, so no key value sits in the argv. run, exec and vscode share build-api-env-args; attach and harness aliases pass none.

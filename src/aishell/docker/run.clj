@@ -604,14 +604,16 @@
   (System/getenv var))
 
 (defn- build-api-env-args
-  "Build -e flags for API keys required by enabled harnesses, in registry
-   order. Keys unset on the host are skipped."
+  "Build -e flags for the passthrough variables of enabled harnesses, in
+   registry order, skipping any unset on the host. Each flag names the
+   variable only: docker reads the value from the environment it inherits,
+   so no value sits in the docker argv."
   [state]
   (let [enabled-keys (->> (harness/enabled-harnesses state)
                           (mapcat :env-passthrough)
                           distinct)]
     (->> enabled-keys
-         (keep (fn [var] (when-let [value (host-env var)] ["-e" (str var "=" value)])))
+         (keep (fn [var] (when (host-env var) ["-e" var])))
          (apply concat))))
 
 (defn- build-harness-runtime-env-args

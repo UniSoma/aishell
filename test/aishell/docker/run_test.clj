@@ -488,7 +488,7 @@
   (with-redefs [harness/registry synthetic-registry
                 run/host-env (fn [var] (str var "-value"))]
     (is (= (mapcat #(let [var (str (str/upper-case %) "_KEY")]
-                      ["-e" (str var "=" var "-value")])
+                      ["-e" var])
                    synthetic-ids)
            (api-env-args synthetic-state)))))
 
@@ -520,7 +520,7 @@
                 "COPILOT_HOME" "/elsewhere" "COPILOT_CACHE_HOME" "/cache"
                 "COPILOT_GITHUB_TOKEN" "scoped" "COPILOT_GH_HOST" "ghe.example.com"}]
       (with-redefs [run/host-env host]
-        (is (= ["-e" "COPILOT_GITHUB_TOKEN=scoped" "-e" "COPILOT_GH_HOST=ghe.example.com"]
+        (is (= ["-e" "COPILOT_GITHUB_TOKEN" "-e" "COPILOT_GH_HOST"]
                (api-env-args {:with-copilot true})))))))
 
 (deftest omp-alone-leaves-pi-directory-vars-on-the-host
@@ -528,24 +528,21 @@
               "OMP_PROFILE" "work" "OPENROUTER_API_KEY" "or"}]
     (with-redefs [run/host-env host]
       (testing "with only omp enabled, pi's directory variables stay out of the Sandbox"
-        (is (= ["-e" "OMP_PROFILE=work" "-e" "OPENROUTER_API_KEY=or"]
+        (is (= ["-e" "OMP_PROFILE" "-e" "OPENROUTER_API_KEY"]
                (api-env-args {:with-omp true}))))
       (testing "enabling pi as well brings PI_CODING_AGENT_DIR in for the whole Sandbox"
-        (is (some #{"PI_CODING_AGENT_DIR=/host/pi"}
+        (is (some #{"PI_CODING_AGENT_DIR"}
                   (api-env-args {:with-omp true :with-pi true})))))))
 
 (deftest api-env-args-only-cover-enabled-harnesses
   (testing "a disabled harness contributes no -e flag even when the var is set"
     (with-redefs [run/host-env {"GEMINI_API_KEY" "g" "ANTHROPIC_API_KEY" "a"}]
-      (is (= ["-e" "ANTHROPIC_API_KEY=a"] (api-env-args {:with-claude true})))))
+      (is (= ["-e" "ANTHROPIC_API_KEY"] (api-env-args {:with-claude true})))))
   (testing "no harness enabled means no API env args at all"
     (is (empty? (api-env-args {}))))
-  (testing "unset vars are never forwarded as empty values"
-    (is (not-any? #(str/ends-with? (str %) "=") (api-env-args {:with-claude true
-                                                               :with-opencode true
-                                                               :with-codex true
-                                                               :with-gemini true
-                                                               :with-pi true})))))
+  (testing "an enabled harness's key unset on the host gets no -e flag"
+    (with-redefs [run/host-env {"OPENAI_API_KEY" "o"}]
+      (is (= ["-e" "OPENAI_API_KEY"] (api-env-args {:with-codex true}))))))
 
 (defn- sandbox-args
   "The `docker run` argv for a sandbox built from `config` and setup `state`,
@@ -587,6 +584,27 @@
       (finally
         (fs/delete-tree home)
         (fs/delete-tree project)))))
+
+(deftest harness-keys-reach-docker-by-name-never-by-value
+  (let [host {"ANTHROPIC_API_KEY" "fake-anthropic-value"
+              "OPENAI_API_KEY" "fake-openai-value"}
+        values (vals host)
+        leaks (fn [argv]
+                (filter (fn [arg]
+                          (let [arg (str arg)]
+                            (or (some #(str/includes? arg %) values)
+                                (some #(str/starts-with? arg (str % "=")) (keys host)))))
+                        argv))
+        inputs {:config {} :state {:with-claude true :with-codex true}}]
+    (with-redefs [run/host-env host]
+      (testing "the API env args carry each set key as a bare name"
+        (is (= ["-e" "ANTHROPIC_API_KEY" "-e" "OPENAI_API_KEY"]
+               (api-env-args (:state inputs)))))
+      (testing "neither a launch nor an exec argv holds a key's value or KEY="
+        (doseq [argv [(sandbox-args inputs) (exec-args inputs)]]
+          (is (empty? (leaks argv)))
+          (is (some #{"ANTHROPIC_API_KEY"} argv))
+          (is (some #{"OPENAI_API_KEY"} argv)))))))
 
 (deftest exec-skips-pre-start-and-harness-aliases-a-launch-keeps
   (let [inputs {:config {:pre_start "echo hi"} :state {:with-claude true}}
