@@ -6,7 +6,7 @@ type: epic
 priority: 2
 mode: afk
 created: '2026-11-30T20:53:48.049339715Z'
-updated: '2026-12-01T01:53:40.622122796Z'
+updated: '2026-12-01T02:08:13.728561158Z'
 tags:
 - ready-for-agent
 acceptance:
@@ -15,8 +15,6 @@ acceptance:
 - title: The user runs host check 3 (wip/land/playbooks-host-check-3.sh) and the result is recorded on the epic
   done: false
 - title: The user runs the duplicate mount point host check (`docker run --rm -v /tmp:/x --mount type=tmpfs,destination=/x alpine true`) and the result is recorded on the epic
-  done: false
-- title: 'The user runs host check 4 (--mount with a Skill folder named with : and ,) and the result is recorded on the epic'
   done: false
 ---
 
@@ -86,7 +84,7 @@ See ADR 0014 for why pins are shas only and why aishell owns `~/.agents/skills`.
 52. As a user, I want declaring a Playbook to mean trusting it, with no Refused-entry checks or extra prompts, so that Playbooks work like my own Project extension.
 53. As an Attached-session user, I want the same Skills as the Owning session, so that `aishell attach` and `aishell vscode` see what the Sandbox got.
 54. As a user of either **Claude isolation** mode, I want Playbook Skills delivered the same way, so that isolation and Playbooks are independent.
-55. As a Playbook author, I want a Skill folder whose name holds `:` or `,` delivered like any other, in every Playbook, so that names such as `ns:skill` work.
+55. As a Playbook author, I want Skill folder names to follow the Agent Skills spec (a-z, 0-9 and -), with a name that breaks it stopping the start naming the Skill, so that every Harness loads the same Skills (amended 2026-12-01T02:07Z, user decision: "yes").
 
 ## Implementation Decisions
 
@@ -100,11 +98,11 @@ See ADR 0014 for why pins are shas only and why aishell owns `~/.agents/skills`.
 - **Entry forms**: string `url#sha` (git) or a path with no `#` (folder); map `{source, pin, skills, name}` (amended 2026-12-01T00:08Z, user approved: "1. (b)"). scp-style git URLs (`git@host:path`) are supported, which is why `#` and not `:` separates the pin.
 - **Dedupe**: exact duplicates (same source and same pin or path) merge; their `skills:` filters union, where no filter means all.
 - **Cache**: `~/.aishell/cache/playbooks/<url-hash>/<sha>/`, one immutable checkout per pin, populated only on the host.
-- **Delivery (docker run)**: when the plan has any Skills, `build-docker-args` adds a container-only, Sandbox-user-writable folder at `~/.agents/skills` (a tmpfs at Docker's default mode 1777, hiding any host-mounted `~/.agents/skills`; nothing else of a host `~/.agents` mount is affected), one `--mount type=bind,source=…,target=…,readonly` per selected Skill inside it, with fields quoted per Docker's CSV rules so a Skill name holding `:` or `,` is delivered, and an env var naming the Claude `--add-dir` folder, which the entrypoint creates with its `.claude/skills` symlink to `~/.agents/skills`. When a `mounts` entry binds a host folder that covers `~/.agents/skills` but lacks it, aishell first creates the missing folders on the host, owned by the user (ADR 0014). With no Playbooks the argv is byte-identical to today's.
+- **Delivery (docker run)**: when the plan has any Skills, `build-docker-args` adds a container-only, Sandbox-user-writable folder at `~/.agents/skills` (a tmpfs at Docker's default mode 1777, hiding any host-mounted `~/.agents/skills`; nothing else of a host `~/.agents` mount is affected), one read-only -v mount per selected Skill inside it, and an env var naming the Claude `--add-dir` folder, which the entrypoint creates with its `.claude/skills` symlink to `~/.agents/skills`. When a `mounts` entry binds a host folder that covers `~/.agents/skills` but lacks it, aishell first creates the missing folders on the host, owned by the user (ADR 0014). With no Playbooks the argv is byte-identical to today's.
 - **Writable Skills**: no Playbook mount is read-write. A user who wants agents to edit or add Skills mounts the Playbook's host folder read-write through `mounts`, where the usual `mounts` checks and warnings apply; a new Skill reaches the session through `ln -s` into `~/.agents/skills` and becomes a Playbook Skill at the next start.
 - **Claude launch argv**: Claude Code's launch argv gains `--add-dir <folder>` when the plan has Skills, in both the container launch path and the shell alias, which stay byte-identical to each other. The plan's presence must reach the argv builder for both paths.
 - **Start sequence**: resolve → refuse on errors → fetch missing pins (refuse on failure) → re-resolve → print warnings → build docker args → record last use. `aishell attach` and `aishell vscode` joining a running Sandbox inherit its mounts; `aishell vscode` starting a Sandbox runs the same sequence.
-- **Errors (refuse start)**: invalid entry or pin, missing folder, unfetchable pin, Skill folder without `SKILL.md`, `SKILL.md` with missing or mismatched `name`, filter naming a missing Skill, two Playbooks with the same name, two Playbooks providing the same Skill name.
+- **Errors (refuse start)**: invalid entry or pin, missing folder, unfetchable pin, Skill folder without `SKILL.md`, `SKILL.md` with missing or mismatched `name`, a Skill folder name breaking the Agent Skills name rule, filter naming a missing Skill, two Playbooks with the same name, two Playbooks providing the same Skill name.
 - **Warnings**: a `mounts` entry covering host `~/.agents` or `~/.agents/skills` that no declared Playbook is; a Playbook Skill sharing a name with one in an enabled Harness's own host skills folder.
 - **Trust**: Playbook mounts are never **Refused entries** and bypass the dangerous-mount warnings; declaring one means trusting it.
 - **`aishell check`**: a Playbooks section rendering the plan from `resolve` (no fetch): each Playbook with source, pin or path, selected Skills or "will fetch on start", plus errors and warnings. Errors fail the check like other config errors.
@@ -114,7 +112,7 @@ See ADR 0014 for why pins are shas only and why aishell owns `~/.agents/skills`.
 ## Testing Decisions
 
 - Good tests here drive the public interface and assert on observable results: the delivery plan's contents, the docker argv, the launch argv, `check` output, CLI behaviour. They don't assert on helper functions or internal data layout.
-- **`aishell.playbook` is the main seam** and carries every rule: entry parsing, dedupe, layout and name validation, collisions, warnings, mount targets (including Skill names holding `:` and `,`), fetch and fallback, pin resolution, prune selection. Tests use temp folders for folder Playbooks and local `file://` git repos built inside the test for git Playbooks (git is available in the sandbox), so they need neither network nor Docker. The "running Sandbox mounts" input to `prune-candidates` is passed as data.
+- **`aishell.playbook` is the main seam** and carries every rule: entry parsing, dedupe, layout and name validation, collisions, warnings, mount targets (including the Agent Skills name rule), fetch and fallback, pin resolution, prune selection. Tests use temp folders for folder Playbooks and local `file://` git repos built inside the test for git Playbooks (git is available in the sandbox), so they need neither network nor Docker. The "running Sandbox mounts" input to `prune-candidates` is passed as data.
 - **Wiring checks at existing seams**, one or two each:
   - `build-docker-args`: plan mounts and env var appear; no Playbooks gives a byte-identical argv (prior art: the shared-mode byte-identical test and the temp-HOME `with-redefs` fixtures in the docker run tests).
   - Claude launch argv: `--add-dir` present with Skills, absent without, alias argv still byte-identical to the container argv (prior art: harness tests and the alias-argv byte-identity test).
@@ -125,7 +123,6 @@ See ADR 0014 for why pins are shas only and why aishell owns `~/.agents/skills`.
   1. Per-Skill mounts inside the container-only `~/.agents/skills` leave no empty folders in a host-mounted `~/.agents`.
   2. Claude Code loads Skills through an `--add-dir` folder whose `.claude/skills` is a symlink.
   3. OpenCode follows symlinked Skill folders (if not, OpenCode sees linked Skills only after the next start; documented, not fixed).
-  4. A Skill folder named with `:` and `,` mounts through `--mount type=bind,"source=…","target=…",readonly` (`mkdir -p '/tmp/pb/a:b,c' && docker run --rm --mount 'type=bind,"source=/tmp/pb/a:b,c","target=/x/a:b,c",readonly' alpine ls -d '/x/a:b,c'`).
 
 ## Out of Scope
 
