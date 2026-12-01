@@ -1,15 +1,16 @@
 ---
 id: aix-01m8q49ap7bd
 title: Writable folder Playbooks and new Skills
-status: in_progress
+status: closed
 type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:01.822572628Z'
-updated: '2026-12-01T01:34:58.934458634Z'
+updated: '2026-12-01T01:48:50.188221732Z'
+closed: '2026-12-01T01:48:50.188221732Z'
 parent: aix-01m8q3rdwhj4
 tags:
-- ready-for-agent
+- wontfix
 acceptance:
 - title: 'writable: true mounts each Skill whose real path lies inside its Playbook''s real skills/ folder read-write; on a git Playbook it is refused'
   done: false
@@ -143,3 +144,13 @@ Set aside (land, 2026-12-01T01:20Z): the work is saved in wip/land/land-aix-01m8
 **2026-12-01T01:34:58.934458634Z**
 
 Set aside (land, 2026-12-01T01:35Z): the work is saved in wip/land/land-aix-01m8q49ap7bd.patch (made on b13105a; the previous patch is kept as wip/land/land-aix-01m8q49ap7bd.0819230.patch). It adds the read-only fallback for a writable Playbook whose skills/ is a link, is not directly under its real root or lies in the Playbook cache; real paths for every Playbook mount, with Skills listed from and compared with the skills/ real path resolved once; the project mount as a covering bind for owned-dirs; a warning instead of a stop when the entrypoint chown fails; and the docs/ARCHITECTURE.md row. Focused tests passed (playbook 49, run-playbook 13, templates 4, check 24, run 50) and clj-kondo was clean. The cold skeptic found that a Skill folder in a writable skills/ can be swapped for a link after the check, and Docker then mounts the link's target read-write in the next Sandbox. That is a security finding against added lines and the fix picks between designs, so it is written under Decisions as an open decision.
+
+**2026-12-01T01:48:49.754570531Z**
+
+Closed as wontfix by the user's decision (2026-12-01T01:48Z): "go with this and let's support colon-in-a-skill-name". Three land runs each found a security hole made by links an agent can create in a writable host folder (a Skill link, `skills/` itself a link, a link swapped in after the check), so writable folder Playbooks are dropped. The replacement recipe is a read-only folder Playbook plus a read-write `mounts` entry of the same host folder, with new Skills linked into `~/.agents/skills` by `ln -s`; it is filed as its own ticket under aix-01m8q3rdwhj4, together with Skill names holding `:`.
+
+The last land attempt is kept in `wip/land/land-aix-01m8q49ap7bd.patch` (git-ignored), with earlier rounds in `wip/land/land-aix-01m8q49ap7bd.0819230.patch` and `.5c689cf.patch`. Of this ticket's `ln -s` bridge and `~/.agents` ownership fold, the recipe needs only a `~/.agents/skills` the Sandbox user can write to; the container-only tmpfs there is created with Docker's default mode 1777 (`build-playbook-args` in src/aishell/docker/run.clj sets no tmpfs-mode), so nothing of the fold carries over.
+
+**2026-12-01T01:48:50.188221732Z**
+
+wontfix: writable folder Playbooks dropped by the user's decision (2026-12-01T01:48Z); replaced by a read-only folder Playbook plus a read-write mounts entry of the same folder.
