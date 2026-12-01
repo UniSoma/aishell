@@ -6,7 +6,7 @@ type: feature
 priority: 3
 mode: afk
 created: '2026-11-30T23:51:33.484522422Z'
-updated: '2026-11-30T23:51:33.879711191Z'
+updated: '2026-12-01T12:25:09.521581602Z'
 tags:
 - ready-for-agent
 acceptance:
@@ -49,11 +49,10 @@ Settled by the user (2026-11-30T23:51Z):
 
 - One config key, off by default, opt-in; when on it sets Claude Code's `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` (runtime env) and Codex's `shell_environment_policy.ignore_default_excludes=false` (fixed args, `-c`) ("5. let's make off by default, opt-in", user, 2026-11-30).
 
-Open, for refine:
+Settled by the user (2026-12-01T12:24Z, "agree to all"):
 
-- The key's name.
-- Its placement: top-level or under a harness section.
-- Its merge behaviour across global and project config.
+- The key is `subprocess_env_scrub`, a top-level boolean in config.yaml, default off.
+- Merge: the key is on when either the global or the project config turns it on, in security_profile's stricter-wins style; a project config cannot turn off a global opt-in.
 
 ### Out of scope
 
