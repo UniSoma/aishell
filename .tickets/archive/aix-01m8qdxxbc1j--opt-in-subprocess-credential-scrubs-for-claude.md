@@ -6,7 +6,7 @@ type: feature
 priority: 3
 mode: afk
 created: '2026-11-30T23:51:33.484522422Z'
-updated: '2026-12-01T12:35:41.714275270Z'
+updated: '2026-12-01T13:33:34.026126459Z'
 closed: '2026-12-01T12:35:41.714275270Z'
 tags:
 - ready-for-agent
@@ -24,6 +24,8 @@ acceptance:
   done: true
 deps:
 - aix-01m8qcxs1b3g
+links:
+- aix-01m8rwz1q2a9
 ---
 
 ## Description
