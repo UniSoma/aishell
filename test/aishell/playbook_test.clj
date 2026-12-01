@@ -781,3 +781,73 @@
           (is (= [] (:playbooks plan)))
           (is (= 1 (count (:errors plan))))))
       (finally (doseq [d [home project repos]] (fs/delete-tree d))))))
+
+
+(deftest a-playbook-name-breaking-the-agent-skills-rule-is-an-error-naming-the-playbook
+  (with-temp (fn [home project]
+    (let [pb (str (fs/path project "pb"))
+          sha (apply str (repeat 40 "a"))]
+      (write-skill! pb "alpha" (skill-md "alpha"))
+      (testing "a map name outside the rule, such as one that would leave /aishell/playbooks or break -v"
+        (doseq [bad ["a/b" "a:b" ".." "../x" "a,b" "Upper" "-lead" (apply str (repeat 65 "a"))]]
+          (let [plan (resolve-in {:playbooks [{:source "pb" :name bad}]} home project)]
+            (is (has-error? plan "Playbook pb" (pr-str bad) "breaks the Agent Skills name rule") bad))))
+      (testing "a folder's basename, the default name"
+        (let [odd (str (fs/path project "My_Skills"))]
+          (write-skill! odd "beta" (skill-md "beta"))
+          (is (has-error? (resolve-in {:playbooks ["My_Skills"]} home project)
+                          "\"My_Skills\"" "breaks the Agent Skills name rule"))
+          (testing "a name that follows the rule resolves it"
+            (is (= [] (:errors (resolve-in {:playbooks [{:source "My_Skills" :name "my-skills"}]} home project)))))))
+      (testing "a git repository's basename, the default name"
+        (is (has-error? (resolve-in {:playbooks [(str "https://example.com/Team.Playbook.git#" sha)]} home project)
+                        "\"Team.Playbook\"" "breaks the Agent Skills name rule")))
+      (testing "a control character in a name reaches the error escaped"
+        (let [plan (resolve-in {:playbooks [{:source "pb" :name (str "x" (char 27) "y")}]} home project)]
+          (is (has-error? plan "\\u001b"))
+          (is (not-any? #(str/includes? % (str (char 27))) (:errors plan)))))
+      (testing "a name within the rule is no error"
+        (is (= [] (:errors (resolve-in {:playbooks ["pb"]} home project)))))))))
+
+(deftest folder-roots-list-each-folder-playbook-with-its-selected-skills
+  (with-temp (fn [home project]
+    (let [pb (str (fs/path project "pb"))
+          other (str (fs/path project "other"))]
+      (doseq [s ["alpha" "beta"]] (write-skill! pb s (skill-md s)))
+      (write-skill! other "gamma" (skill-md "gamma"))
+      (fs/create-dirs (fs/path project "empty"))
+      (is (= [{:name "pb" :host-path pb :skills ["alpha"]}
+              {:name "mine" :host-path other :skills ["gamma"]}]
+             (:folder-roots (resolve-in {:playbooks [{:source "pb" :skills ["alpha"]}
+                                                     {:source "other" :name "mine"}
+                                                     "empty"]}
+                                        home project))))
+      (testing "only git Playbook Skills are mounted one by one"
+        (is (= [] (:skill-mounts (resolve-in {:playbooks ["pb"]} home project)))))
+      (testing "with no Skills there are no roots"
+        (is (= [] (:folder-roots (resolve-in {:playbooks ["empty"]} home project)))))))))
+
+(deftest a-folder-playbook-inside-a-read-write-mount-warns
+  (with-temp (fn [home project]
+    (let [mine (str (fs/path home "my-skills"))
+          plan-for (fn [mounts] (resolve-in {:playbooks ["~/my-skills"] :mounts mounts} home project))]
+      (write-skill! mine "alpha" (skill-md "alpha"))
+      (fs/create-dirs (fs/path home "elsewhere"))
+      (testing "a read-write mount of a folder above the root warns, naming the Playbook and the entry"
+        (is (has-warning? (plan-for ["~"]) "Playbook ~/my-skills" "mounts entry ~" "read-write"))
+        (is (has-warning? (plan-for ["~:/data"]) "Playbook ~/my-skills" "mounts entry ~:/data")))
+      (testing "the start goes on"
+        (is (= [] (:errors (plan-for ["~"])))))
+      (testing "the writable-Skills recipe's read-write mount of the root itself does not warn"
+        (is (not (has-warning? (plan-for ["~/my-skills"]) "read-write"))))
+      (testing "a read-only mount does not warn"
+        (is (not (has-warning? (plan-for ["~:/data:ro"]) "read-write"))))
+      (testing "a read-only mount with more options does not warn"
+        (is (not (has-warning? (plan-for ["~:/data:ro,z"]) "read-write"))))
+      (testing "a mount reaching the root through a link warns"
+        (fs/create-sym-link (fs/path home "h") home)
+        (is (has-warning? (plan-for ["~/h"]) "Playbook ~/my-skills" "mounts entry ~/h")))
+      (testing "a mounts entry left out for targeting ~/.agents/skills does not warn"
+        (is (not (has-warning? (plan-for ["~:~/.agents/skills"]) "read-write"))))
+      (testing "a mount beside the root does not warn"
+        (is (not (has-warning? (plan-for ["~/elsewhere"]) "read-write"))))))))

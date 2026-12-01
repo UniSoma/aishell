@@ -61,11 +61,12 @@
   [argv flag]
   (->> argv (partition 2 1) (filter #(= flag (first %))) (mapv second)))
 
-(deftest playbook-skills-mount-read-only-inside-a-container-only-folder
+(deftest a-folder-playbook-is-bound-once-at-its-root-and-linked-inside-the-sandbox
   (with-home-and-project
     (fn [home project]
       (let [pb (str (fs/path project "pb"))
             alpha (write-skill! pb "alpha")
+            _ (write-skill! pb "beta")
             target (str home "/.agents/skills")]
         (doseq [builder [:sandbox :exec]]
           (testing (str "the " (name builder) " argv")
@@ -73,10 +74,24 @@
                   idx (fn [s] (.indexOf ^java.util.List argv s))]
               (testing "the tmpfs sets tmpfs-mode=1777, so the Sandbox user can ln -s into it even over a host skills/ folder"
                 (is (= [(str "type=tmpfs,destination=" target ",tmpfs-mode=1777")] (flag-values argv "--mount"))))
-              (is (some #{(str alpha ":" target "/alpha:ro")} (flag-values argv "-v")))
+              (testing "one read-only bind of the root, and no bind of a Skill folder"
+                (is (= [(str pb ":/aishell/playbooks/pb:ro")]
+                       (filterv #(str/starts-with? % pb) (flag-values argv "-v"))))
+                (is (not-any? #(str/includes? % alpha) (flag-values argv "-v")))
+                (is (not-any? #(str/includes? % (str ":" target "/")) (flag-values argv "-v"))))
+              (testing "the entrypoint gets one link per selected Skill"
+                (is (some #{"AISHELL_PLAYBOOK_LINKS=pb/alpha pb/beta"} (flag-values argv "-e"))))
               (is (< (idx (str "type=tmpfs,destination=" target ",tmpfs-mode=1777"))
-                     (idx (str alpha ":" target "/alpha:ro"))))
+                     (idx (str pb ":/aishell/playbooks/pb:ro"))))
               (is (some #{"AISHELL_CLAUDE_ADD_DIR=/aishell/claude-playbooks"} argv)))))
+        (testing "a skills list links only the Skills it selects"
+          (let [argv (:argv (build-outcome :sandbox home project {:playbooks [{:source "pb" :skills ["beta"]}]} {}))]
+            (is (some #{"AISHELL_PLAYBOOK_LINKS=pb/beta"} (flag-values argv "-e")))))
+        (testing "config env cannot override the links"
+          (let [argv (:argv (build-outcome :sandbox home project
+                                           {:playbooks ["pb"] :env ["AISHELL_PLAYBOOK_LINKS=pb/evil"]} {}))
+                idx (fn [s] (.indexOf ^java.util.List argv s))]
+            (is (< (idx "AISHELL_PLAYBOOK_LINKS=pb/evil") (idx "AISHELL_PLAYBOOK_LINKS=pb/alpha pb/beta")))))
         (testing "claude's alias carries --add-dir"
           (is (some #(and (str/starts-with? % "HARNESS_ALIAS_CLAUDE=")
                           (str/includes? % "--add-dir=/aishell/claude-playbooks"))
@@ -90,7 +105,42 @@
         (testing "without Claude there is no --add-dir folder"
           (let [argv (:argv (build-outcome :sandbox home project {:playbooks ["pb"]} {:with-codex true}))]
             (is (not-any? #(str/starts-with? % "AISHELL_CLAUDE_ADD_DIR=") argv))
-            (is (some #{(str alpha ":" target "/alpha:ro")} argv))))))))
+            (is (some #{(str pb ":/aishell/playbooks/pb:ro")} argv))))))))
+
+(deftest a-link-in-skills-to-a-host-folder-outside-the-playbook-is-not-bound
+  (with-home-and-project
+    (fn [home project]
+      (let [pb (str (fs/path project "pb"))
+            outside (str (fs/path home "secret" "evil"))
+            link (str (fs/path pb "skills" "evil"))]
+        (write-skill! pb "alpha")
+        (write-skill! (str (fs/path home "secret")) "evil")
+        (fs/delete-tree (fs/path home "secret" "skills"))
+        (fs/create-dirs outside)
+        (spit (str (fs/path outside "SKILL.md")) "---\nname: evil\n---\n")
+        (fs/create-sym-link link outside)
+        (doseq [builder [:sandbox :exec]]
+          (testing (str "the " (name builder) " argv")
+            (let [{:keys [argv]} (build-outcome builder home project {:playbooks ["pb"]} {})
+                  vs (flag-values argv "-v")]
+              (is (some? argv))
+              (is (not-any? #(str/includes? % outside) vs))
+              (is (not-any? #(str/includes? % link) vs))
+              (is (= [(str pb ":/aishell/playbooks/pb:ro")] (filterv #(str/includes? % pb) vs)))
+              (testing "the link the entrypoint makes points inside the root bind"
+                (is (some #{"AISHELL_PLAYBOOK_LINKS=pb/alpha pb/evil"} (flag-values argv "-e")))))))))))
+
+(deftest a-playbook-name-breaking-the-agent-skills-rule-stops-every-start-path
+  (with-home-and-project
+    (fn [home project]
+      (write-skill! (str (fs/path project "pb")) "alpha")
+      (doseq [builder [:sandbox :exec]
+              bad ["../x" "a:b"]]
+        (testing (str (pr-str bad) " in the " (name builder) " build")
+          (let [{:keys [argv error]} (build-outcome builder home project
+                                                    {:playbooks [{:source "pb" :name bad}]} {})]
+            (is (nil? argv))
+            (is (str/includes? (str error) (str (pr-str bad) " breaks the Agent Skills name rule")))))))))
 
 (deftest no-playbooks-leaves-the-argv-byte-identical
   (with-home-and-project
@@ -102,7 +152,8 @@
             reference (argv base)]
         (is (not-any? #(or (= "--mount" %) (str/includes? (str %) ".agents")
                            (str/includes? (str %) "--add-dir")
-                           (str/starts-with? (str %) "AISHELL_CLAUDE_ADD_DIR"))
+                           (str/starts-with? (str %) "AISHELL_CLAUDE_ADD_DIR")
+                           (str/starts-with? (str %) "AISHELL_PLAYBOOK_LINKS"))
                       reference))
         (testing "an empty list and a Playbook with no Skills add nothing"
           (is (= reference (argv (assoc base :playbooks []))))
@@ -181,6 +232,9 @@
                                  (str/ends-with? % (str "/skills/alpha:" target "/alpha:ro")))
                            (flag-values argv "-v"))))
         (is (boolean (some #{"AISHELL_CLAUDE_ADD_DIR=/aishell/claude-playbooks"} argv)))
+        (testing "a git Playbook gets no root bind and no links"
+          (is (not-any? #(str/includes? % "/aishell/playbooks/") (flag-values argv "-v")))
+          (is (not-any? #(str/starts-with? % "AISHELL_PLAYBOOK_LINKS=") argv)))
         (testing "a cached pin starts without fetching"
           (let [again (build-outcome :exec home project {:playbooks [entry]} {})]
             (is (boolean (:argv again)))

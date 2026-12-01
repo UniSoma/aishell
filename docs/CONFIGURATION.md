@@ -1187,7 +1187,7 @@ claude_shared_paths:
 
 - `<url>#<sha>` is a git Playbook. The URL is everything before the last `#` and can be anything git accepts, such as `https://github.com/team/playbook.git` or `git@github.com:team/playbook.git`. The part after `#` is the **Playbook pin**: the full 40-character commit sha. A tag, a branch or a short sha is refused, because those can move; put the human label in a YAML comment.
 - Any other entry is a path to a local folder. In the project config a relative path is read against the project folder; in the global config, against `~/.aishell/`. `~` expands to your home folder.
-- A map entry takes the keys `source`, `pin`, `skills` and `name`, and no others. `source` with `pin` means the same as the string `<source>#<pin>`, so `pin` is the full commit sha; `source` alone means the same as the string `<source>`. `skills` lists the Skills to take from the Playbook; without it, every Skill is taken. `name` names the Playbook; without it, the name is the folder's basename or the repository's (`playbook` for `git@github.com:team/playbook.git`).
+- A map entry takes the keys `source`, `pin`, `skills` and `name`, and no others. `source` with `pin` means the same as the string `<source>#<pin>`, so `pin` is the full commit sha; `source` alone means the same as the string `<source>`. `skills` lists the Skills to take from the Playbook; without it, every Skill is taken. `name` names the Playbook; without it, the name is the folder's basename or the repository's (`playbook` for `git@github.com:team/playbook.git`). A name, given or taken from the basename, must follow the Agent Skills name rule, like a Skill folder: only `a-z`, `0-9` and `-`, not starting or ending with `-`, no `--`, at most 64 characters. A folder Playbook's name becomes part of a container path, `/aishell/playbooks/<name>`.
 
 **Names and duplicates:**
 - Every Playbook needs its own name. Two Playbooks with the same name stop the start; give one a `name`. This includes one repository at two pins, which are two Playbooks.
@@ -1237,7 +1237,7 @@ playbooks:
 - Every start records the time it last used each cached pin of its Playbooks.
 - `aishell playbooks prune` lists the cached pins no start has used for 30 days, asks for confirmation, and removes them. It never removes a pin that the current project's config or the global config declares (the global list counts even under `extends: none`), or one that a running container has mounted, which it reads from Docker. If it cannot read that from Docker, it stops and removes nothing. `--all` removes every cached pin except those, whatever its age. `--yes` skips the confirmation. A removed pin is fetched again on the next start that needs it.
 
-**What the Sandbox gets:** When the Playbooks hold at least one Skill, aishell mounts a container-only folder at `~/.agents/skills` with one read-only mount per Skill inside it. Edits you make to a Skill on the host show up in the Sandbox at once; a new Skill folder shows up on the next start. Claude Code, which does not read `~/.agents/skills`, sees the same Skills through an extra folder passed with `--add-dir`, in both `aishell claude` and the `claude` shell alias. See [HARNESSES.md](HARNESSES.md#playbook-skills) for how each Harness finds them.
+**What the Sandbox gets:** When the Playbooks hold at least one Skill, aishell mounts a container-only folder at `~/.agents/skills` with one entry per Skill inside it. A folder Playbook is mounted once, read-only, at `/aishell/playbooks/<name>`, and each of its selected Skills is a link from `~/.agents/skills/<skill>` into that mount. A git Playbook's Skills are each mounted read-only at `~/.agents/skills/<skill>`. Edits you make to a Skill on the host show up in the Sandbox at once; a new Skill folder shows up on the next start. Claude Code, which does not read `~/.agents/skills`, sees the same Skills through an extra folder passed with `--add-dir`, in both `aishell claude` and the `claude` shell alias. See [HARNESSES.md](HARNESSES.md#playbook-skills) for how each Harness finds them.
 
 **Letting a Harness edit your Skills:** Playbook Skills are always read-only. To let a Harness edit a folder of your own Skills and add new ones, declare the folder as a Playbook and also mount it read-write under `mounts`:
 
@@ -1248,11 +1248,12 @@ mounts:
   - ~/my-skills
 ```
 
-- A Harness edits a Skill at the mount path, `~/my-skills/skills/<name>/` here, never through `~/.agents/skills`, whose Skills are read-only. An edit shows in `~/.agents/skills/<name>` at once, because both mount the same host folder.
+- A Harness edits a Skill at the mount path, `~/my-skills/skills/<name>/` here, never through `~/.agents/skills`, whose Skills are read-only. An edit shows in `~/.agents/skills/<name>` at once, because that link leads into the Playbook's read-only mount of the same host folder.
 - To add a Skill, a Harness creates it under `~/my-skills/skills/<new>/` and links it in with `ln -s ~/my-skills/skills/<new> ~/.agents/skills/<new>`. The link works in the same session when the Playbooks delivered at least one Skill at start, because the container-only `~/.agents/skills` then lets the Sandbox user create entries in it; with none, the new Skill shows up from the next start. From the next start, the new Skill is an ordinary Playbook Skill.
 - Every folder under `skills/` must be a whole Skill by the next start: one without a matching `SKILL.md` stops it. Keep drafts in a dot-folder, such as `skills/.drafts/`, which aishell skips.
 - On Windows, a mount without a container path lands at `/home/developer/my-skills`, so a Harness edits and links from there.
 - The write path is the `mounts` entry, with its usual checks; Playbooks never mount anything read-write.
+- What a Harness does in `~/my-skills` cannot widen the next Sandbox's view of the host. aishell mounts the Playbook folder itself, and every link under its `skills/` resolves inside the Sandbox: a link to a host folder outside the Playbook, such as `~/.ssh`, dangles instead of exposing that folder, unless the Sandbox mounts that folder anyway. This holds while the read-write mount is the Playbook folder itself. A read-write mount of a folder above it, such as your whole home, lets a running Sandbox replace the Playbook folder before the next start; aishell warns about that layout.
 - Do not use host `~/.agents` for this: while Playbooks deliver Skills, the container-only `~/.agents/skills` hides the `skills/` folder of a mounted `~/.agents`. Keep personal Skills in a folder of their own, or mount `~/.agents` at a different container path.
 
 **Errors stop the start:**
@@ -1266,6 +1267,7 @@ mounts:
 - a Playbook folder that does not exist, naming the Playbook;
 - a folder under `skills/` with no `SKILL.md`, naming the Skill;
 - a Skill folder whose name breaks the Agent Skills name rule, naming the Skill;
+- a Playbook name, given or taken from the folder's or repository's basename, that breaks the Agent Skills name rule, naming the Playbook;
 - a `SKILL.md` with no `name`, or a `name` that differs from its folder, naming the Skill;
 - a `skills/` folder or `SKILL.md` that cannot be read, naming the Playbook or the Skill.
 
@@ -1275,7 +1277,8 @@ Only the Skills a `skills` list selects are checked, so a broken Skill you leave
 - a Playbook with no `skills/` folder delivers no Skills, naming the Playbook;
 - while the Playbooks deliver Skills, a `mounts` entry whose container path is exactly `~/.agents/skills` is left out of the Sandbox, naming the entry;
 - while the Playbooks deliver Skills, a host `~/.agents/skills` folder that a `mounts` entry brings in (a mount of `~/.agents` or of your whole home) is hidden by the Playbooks' own `~/.agents/skills`, unless the folder above it, such as `~/.agents`, is itself a declared Playbook. Declare it to keep those Skills;
-- a Playbook Skill with the same name as a Skill in an enabled Harness's own host skills folder (`~/.claude/skills`, `~/.config/opencode/skills`, `~/.codex/skills`, `~/.copilot/skills`, `~/.gemini/skills`, `~/.pi/agent/skills` or `~/.omp/agent/skills`), naming both paths, since one may shadow the other.
+- a Playbook Skill with the same name as a Skill in an enabled Harness's own host skills folder (`~/.claude/skills`, `~/.config/opencode/skills`, `~/.codex/skills`, `~/.copilot/skills`, `~/.gemini/skills`, `~/.pi/agent/skills` or `~/.omp/agent/skills`), naming both paths, since one may shadow the other;
+- a folder Playbook that lies inside the folder of a read-write `mounts` entry (a mount of the folder above it, or of your whole home), naming the Playbook and the entry, since a running Sandbox can replace the Playbook folder before the next start. A `mounts` entry of the Playbook folder itself does not warn.
 
 **Notes:**
 - The container-only `~/.agents/skills` hides the `skills/` folder of a host `~/.agents` (or home) that a `mounts` entry brings in. The rest of a mounted `~/.agents` is unchanged. A `mounts` entry whose container path is `~/.agents/skills` itself is left out while Playbooks deliver Skills: to keep its Skills, declare a folder that holds them under `skills/` as a Playbook instead.

@@ -537,6 +537,20 @@ if ! grep -q \".bash_aliases\" \"$HOME/.bashrc\" 2>/dev/null; then
     echo '[ -f ~/.bash_aliases ] && . ~/.bash_aliases' >> \"$HOME/.bashrc\"
 fi
 
+# Folder Playbook Skills: aishell binds each folder Playbook's root read-only
+# at /aishell/playbooks/<name> and sets AISHELL_PLAYBOOK_LINKS to the
+# <name>/<skill> pairs to link into ~/.agents/skills, so a link inside the
+# Playbook resolves in the container, never on the host (ADR 0014).
+if [ -n \"${AISHELL_PLAYBOOK_LINKS:-}\" ]; then
+    for link in $AISHELL_PLAYBOOK_LINKS; do
+        # Only <name>/<skill> pairs of a-z, 0-9 and single dashes, so a value
+        # set through config cannot write outside ~/.agents/skills
+        [[ \"$link\" =~ ^[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*$ ]] || continue
+        ln -sfnT \"/aishell/playbooks/${link%%/*}/skills/${link#*/}\" \"$HOME/.agents/skills/${link#*/}\"
+        chown -h \"$USER_ID:$GROUP_ID\" \"$HOME/.agents/skills/${link#*/}\"
+    done
+fi
+
 # Playbook Skills for Claude Code, which does not read ~/.agents/skills:
 # aishell sets AISHELL_CLAUDE_ADD_DIR when the start has Playbook Skills and
 # passes the same folder to Claude with --add-dir (ADR 0014).

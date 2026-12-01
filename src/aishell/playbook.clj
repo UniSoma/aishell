@@ -2,9 +2,9 @@
   "Playbooks a config declares under `playbooks`: git repositories held at a
    Playbook pin, or local folders, each holding Skills under skills/.
 
-   `resolve` turns a merged config into a delivery plan: the Skills to mount,
-   the errors that stop the start, the warnings to print, the `mounts`
-   entries to leave out, the host folders aishell creates first so Docker
+   `resolve` turns a merged config into a delivery plan: the Skills to
+   deliver, the folder Playbook roots to bind, the errors that stop the
+   start, the warnings to print, the `mounts` entries to leave out, the host folders aishell creates first so Docker
    does not create them as root (ADR 0014), and the git pins the Playbook
    cache lacks. It reads the filesystem and writes nothing. `fetch!` runs git
    on the host to fill the Playbook cache, and `prepare!` resolves, fetches
@@ -24,6 +24,12 @@
   "Container-only folder passed to Claude Code with --add-dir. The entrypoint
    creates it with a .claude/skills link to ~/.agents/skills."
   "/aishell/claude-playbooks")
+
+(def folder-root-dir
+  "Container-only folder holding the read-only root bind of each folder
+   Playbook, as <folder-root-dir>/<name>. The entrypoint links each selected
+   Skill of the Playbook from ~/.agents/skills into its skills/ (ADR 0014)."
+  "/aishell/playbooks")
 
 (defn skills-target
   "Container path of the aishell-owned ~/.agents/skills."
@@ -83,12 +89,20 @@
   (boolean (and (<= (count s) 64)
                 (re-matches #"[a-z0-9]+(-[a-z0-9]+)*" s))))
 
+(def ^:private name-rule-text
+  " breaks the Agent Skills name rule: a-z, 0-9 and -, not starting or ending with -, no --, at most 64 characters")
+
+(defn- printable
+  "`s` quoted with pr-str, each character outside printable ASCII that
+   pr-str leaves turned into a \\uXXXX escape, so no control character
+   reaches the terminal raw."
+  [s]
+  (apply str (map #(if (<= 32 (int %) 126) % (format "\\u%04x" (int %))) (pr-str s))))
+
 (defn- check-skill
   "Either {:skill ...} or {:error msg} for Skill folder `dir` of Playbook
    `pb`. A folder name outside the Agent Skills name rule is quoted with
-   pr-str in the error, and each character outside printable ASCII that
-   pr-str leaves becomes a \\uXXXX escape, so no control character reaches
-   the terminal raw."
+   `printable` in the error."
   [{:keys [label name]} dir]
   (let [folder (str (fs/file-name dir))
         skill-md (fs/path dir "SKILL.md")
@@ -96,10 +110,7 @@
         prefix (skill-head folder)]
     (cond
       (not (agent-skills-name? folder))
-      {:error (str (skill-head (apply str (map #(if (<= 32 (int %) 126) % (format "\\u%04x" (int %)))
-                                               (pr-str folder))))
-                   " breaks the Agent Skills name rule: a-z, 0-9 and -, not starting or ending with -,"
-                   " no --, at most 64 characters")}
+      {:error (str (skill-head (printable folder)) name-rule-text)}
 
       (not (fs/regular-file? skill-md))
       {:error (str prefix " has no SKILL.md")}
@@ -231,11 +242,16 @@
 
 (defn- entry-label
   "How errors and warnings name the Playbook of `entry`: a string entry as
-   written, a map entry by its source, with its name when given."
+   written, a map entry by its source, with its name when given. A string
+   entry holding a character outside printable ASCII, and a name outside the
+   Agent Skills name rule, are shown through `printable`."
   [entry]
   (cond
-    (map? entry) (str (:source entry) (when (string? (:name entry)) (str " (" (:name entry) ")")))
-    (string? entry) entry
+    (map? entry) (let [n (:name entry)]
+                   (str (:source entry)
+                        (when (string? n)
+                          (str " (" (if (agent-skills-name? n) n (printable n)) ")"))))
+    (string? entry) (if (every? #(<= 32 (int %) 126) entry) entry (printable entry))
     :else (pr-str entry)))
 
 (defn- entry-spec
@@ -331,6 +347,50 @@
     (str "Playbooks " (str/join " and " (map :label group)) " share the name " n
          "; give each a different name")))
 
+(defn- name-rule-errors
+  "An error for each Playbook, folder or git, whose name breaks the Agent
+   Skills name rule. A folder Playbook's name is the path segment of its root
+   bind under `folder-root-dir`."
+  [playbooks]
+  (for [{:keys [label name]} playbooks
+        :when (not (agent-skills-name? name))]
+    (str "Playbook " label ": name " (printable name) name-rule-text
+         "; give the Playbook a name that follows it")))
+
+(defn- read-only-dest?
+  "True when `dest`, a `mounts` entry's part after its source, carries a ro
+   or readonly option after its container path, alone or in a comma list
+   such as ro,z."
+  [dest]
+  (boolean (some #{"ro" "readonly"}
+                 (mapcat #(str/split % #",") (rest (str/split (str dest) #":"))))))
+
+(defn- path-forms-of
+  "`path` normalized and absolute, plus its real path when it exists: the
+   forms Docker may resolve a bind source to."
+  [path]
+  (let [p (fs/normalize (fs/absolutize path))]
+    (cond-> #{(str p)}
+      (fs/exists? p) (conj (str (fs/real-path p))))))
+
+(defn- writable-parent-warnings
+  "A warning for each folder Playbook in `roots` whose root lies strictly
+   inside the source of a read-write `mounts` entry: a running Sandbox can
+   replace that root before the next start. A mount of the root itself does
+   not warn, since the root is then the mount and cannot be replaced from
+   inside it."
+  [roots mounts]
+  (for [{:keys [label host-path]} roots
+        m mounts
+        :let [[source dest] (util/parse-mount-string (str m))]
+        :when (not (read-only-dest? dest))
+        :let [sources (path-forms-of (util/expand-path source))]
+        :when (some (fn [[root src]] (and (not= root src) (fs/starts-with? root src)))
+                    (for [root (path-forms-of host-path) src sources] [root src]))]
+    (str "Playbook " label " lies inside the read-write mounts entry " m
+         ": a running Sandbox can replace its folder before the next start;"
+         " mount that folder read-only, or keep the Playbook outside it")))
+
 (defn- skill-collision-errors
   "An error for each Skill name two Playbooks provide."
   [skills]
@@ -398,6 +458,12 @@
 
      :skills          [{:playbook label :playbook-name name :name folder
                         :host-path path}], in entry order
+     :skill-mounts    the entries of :skills to mount one by one: those of git
+                      Playbooks
+     :folder-roots    [{:name name :host-path root :skills names}], one per
+                      folder Playbook that delivers Skills, in entry order:
+                      the root to bind read-only under `folder-root-dir` and
+                      the Skills to link from ~/.agents/skills
      :errors          messages naming the Playbook, and the Skill when one is
                       at fault; any one stops the start
      :warnings        messages to print before the start, which goes on
@@ -427,7 +493,7 @@
         playbooks (mapv #(assoc % :name (or (:name %) (:default-name %))) playbooks)
         results (map #(if (= :folder (:kind %)) (folder-playbook %) (git-playbook % home)) playbooks)
         skills (vec (mapcat :skills results))
-        errors (vec (concat (keep :error parsed) dup-errors (name-errors playbooks)
+        errors (vec (concat (keep :error parsed) dup-errors (name-errors playbooks) (name-rule-errors playbooks)
                             (mapcat :errors results) (skill-collision-errors skills)))
         target (skills-target home)
         mounts (:mounts config)
@@ -438,7 +504,11 @@
                   [])
         kept (remove (set dropped) mounts)
         shown (when (seq skills) (shown-host-folder kept home))
-        folders (set (keep #(when (= :folder (:kind %)) (:path %)) playbooks))]
+        folders (set (keep #(when (= :folder (:kind %)) (:path %)) playbooks))
+        roots (vec (for [[pb result] (map vector playbooks results)
+                         :when (and (= :folder (:kind pb)) (seq (:skills result)))]
+                     {:label (:label pb) :name (:name pb) :host-path (:path pb)
+                      :skills (mapv :name (:skills result))}))]
     {:skills skills
      :errors errors
      :warnings (vec (concat
@@ -452,7 +522,11 @@
                                   (not (folders (str (fs/normalize (fs/parent host))))))
                          [(str "mounts entry " entry ": " host " is hidden by Playbooks;"
                                " declare " (fs/parent host) " as a Playbook to keep those Skills")]))
-                     (harness-clash-warnings skills state home)))
+                     (harness-clash-warnings skills state home)
+                     (writable-parent-warnings roots kept)))
+     :folder-roots (mapv #(dissoc % :label) roots)
+     :skill-mounts (let [folder-names (set (map :name roots))]
+                     (vec (remove #(folder-names (:playbook-name %)) skills)))
      :dropped-mounts dropped
      :host-dirs (if-let [{:keys [host]} shown] (if (fs/exists? host) [] [host]) [])
      :fetch (->> (mapcat :fetch results)

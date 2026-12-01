@@ -651,31 +651,48 @@
 
 (defn- build-playbook-args
   "Build the docker run mounts for a Playbook plan: a container-only tmpfs at
-   ~/.agents/skills and one read-only mount per Skill inside it. The tmpfs
-   sets tmpfs-mode=1777 so the Sandbox user can link new Skills into it.
+   ~/.agents/skills, a read-only bind of each folder Playbook's root under
+   playbook/folder-root-dir, whose Skills the entrypoint links into the
+   tmpfs, and a read-only mount of each git Playbook Skill inside the tmpfs.
+   The tmpfs sets tmpfs-mode=1777 so the Sandbox user can link new Skills
+   into it.
    Without a mode, runc gives the tmpfs the mode of an existing mountpoint,
    such as the skills/ folder made under a host bind of ~/.agents (0755 under
    the usual umask), which the Sandbox user cannot write.
    Empty when the plan has no Skills."
   [plan home]
-  (if-let [skills (seq (:skills plan))]
+  (if (seq (:skills plan))
     (let [target (playbook/skills-target home)]
-      (into ["--mount" (str "type=tmpfs,destination=" target ",tmpfs-mode=1777")]
-            (mapcat (fn [{:keys [name host-path]}]
-                      ["-v" (str (normalize-mount-source host-path) ":" target "/" name ":ro")])
-                    skills)))
+      (-> ["--mount" (str "type=tmpfs,destination=" target ",tmpfs-mode=1777")]
+          (into (mapcat (fn [{:keys [name host-path]}]
+                          ["-v" (str (normalize-mount-source host-path) ":"
+                                     playbook/folder-root-dir "/" name ":ro")])
+                        (:folder-roots plan)))
+          (into (mapcat (fn [{:keys [name host-path]}]
+                          ["-v" (str (normalize-mount-source host-path) ":" target "/" name ":ro")])
+                        (:skill-mounts plan)))))
     []))
 
 (defn- build-playbook-env-args
-  "Build the env var naming the --add-dir folder the entrypoint creates, when
-   the plan has Skills and an enabled harness reads them only through an extra
-   directory. Empty otherwise."
+  "Build the env vars for the entrypoint: AISHELL_PLAYBOOK_LINKS, the
+   space-separated <name>/<skill> pairs of the folder Playbook Skills to link
+   into ~/.agents/skills, and AISHELL_CLAUDE_ADD_DIR, the --add-dir folder,
+   when the plan has Skills and an enabled Harness reads them only through an
+   extra directory. The Agent Skills name rule keeps spaces and / out of
+   each part of a pair; the entrypoint skips a pair whose parts hold any
+   character outside a-z, 0-9 and -.
+   Empty when neither applies."
   [plan state]
-  (if-let [dir (playbook/claude-add-dir plan)]
-    (if (some :add-dir-flag (harness/enabled-harnesses state))
-      ["-e" (str "AISHELL_CLAUDE_ADD_DIR=" dir)]
-      [])
-    []))
+  (let [links (for [{:keys [name skills]} (:folder-roots plan)
+                    skill skills]
+                (str name "/" skill))
+        add-dir (playbook/claude-add-dir plan)]
+    (cond-> []
+      (seq links)
+      (into ["-e" (str "AISHELL_PLAYBOOK_LINKS=" (str/join " " links))])
+
+      (and add-dir (some :add-dir-flag (harness/enabled-harnesses state)))
+      (into ["-e" (str "AISHELL_CLAUDE_ADD_DIR=" add-dir)]))))
 
 (defn- ensure-playbook-host-dirs!
   "Create the plan's missing host folders under a bind covering

@@ -2,10 +2,12 @@
 
 A git **Playbook** is pinned by a full commit sha and nothing else. When a
 project or user declares any Playbook, aishell owns `~/.agents/skills` inside
-the **Sandbox**: a container-only folder holding one mount per selected
-**Skill**, which hides whatever a host mount would otherwise put there. Claude
-Code, which does not read `~/.agents/skills`, sees the same folder through an
-`--add-dir` directory whose `.claude/skills` links to it.
+the **Sandbox**: a container-only folder holding one entry per selected
+**Skill** (a read-only mount for a git Playbook's Skill, a link into the
+Playbook's read-only root bind for a folder Playbook's), which hides whatever
+a host mount would otherwise put there. Claude Code, which does not read
+`~/.agents/skills`, sees the same folder through an `--add-dir` directory
+whose `.claude/skills` links to it.
 
 ## Context
 
@@ -69,9 +71,9 @@ read-only bind, Docker cannot create it and the start fails.
 - To edit Skills from inside the Sandbox, a user declares a folder as a
   Playbook and also mounts the same host folder read-write through `mounts`
   (`- ~/my-skills` under `playbooks`, `- ~/my-skills:~/my-skills` under
-  `mounts`). Edits made at the mount path show at once through the read-only
-  per-Skill mounts. `~/.agents/skills` itself stays read-only, so agents edit
-  at the mount path.
+  `mounts`). Edits made at the mount path show at once through the
+  Playbook's read-only root bind. `~/.agents/skills` itself stays read-only,
+  so agents edit at the mount path.
 - Because the owned folder is built at start, a Skill created during a session
   is visible only after a link is made by hand (`ln -s ~/my-skills/skills/new
   ~/.agents/skills/new`; the owned folder is world-writable with the sticky
@@ -81,3 +83,55 @@ read-only bind, Docker cannot create it and the start fails.
   tag; a trailing YAML comment carries the human label.
 - Projects with no Playbooks are unaffected: aishell mounts nothing at
   `~/.agents/skills`.
+
+## Amendment: folder Playbooks are delivered through one root bind
+
+Each folder Playbook's root is bound once, read-only, at the container-only
+path `/aishell/playbooks/<name>`, where `<name>` is the Playbook's name. The
+entrypoint links each selected Skill into the aishell-owned folder:
+`~/.agents/skills/<skill>` points at `/aishell/playbooks/<name>/skills/<skill>`.
+Git Playbooks keep one read-only mount per Skill.
+
+The per-Skill mounts this replaces let a Sandbox reach host folders outside
+any Playbook. Docker resolves each `-v` source on the host when it mounts it.
+In the writable-Skills recipe above, an agent can change `skills/` on the
+host, so:
+
+- **Swap race.** An agent in a running Sandbox replaces a checked Skill folder
+  with a link, for example to `~/.ssh`, between aishell's check and the
+  `docker run` of a second Sandbox. The second Sandbox gets that host folder.
+- **Link at check time.** A Skill that is already a link to a folder outside
+  the Playbook is delivered too. Git Playbooks reject this through their
+  containment check; folder Playbooks had none.
+
+With one root bind, Docker resolves a single host path per Playbook, and every
+link under `skills/` resolves inside the container. A link to a host path that
+is not mounted dangles there instead of exposing that path.
+
+- **A containment check on folder Playbooks alone (rejected).** It closes the
+  link at check time but not the swap race.
+- **A documentation note only (rejected).** It leaves both holes open.
+- **Bind `skills/` alone (rejected).** In the writable recipe, `skills/` lies
+  inside the read-write mount, so an agent can still replace it with a link
+  before the next start. The Playbook root is the mount itself, and an agent
+  cannot replace it from inside.
+- **Move git Playbooks to the same delivery (rejected).** A pin's checkout is
+  containment-checked and sits in the Playbook cache, which no Sandbox writes,
+  so per-Skill mounts are safe there.
+
+Consequences:
+
+- The whole Playbook folder is visible read-only at `/aishell/playbooks/<name>`,
+  including Skills a `skills` list leaves out and files beside `skills/`. Only
+  the selected Skills are linked into `~/.agents/skills`.
+- A Playbook root that lies inside a `mounts` source mounted read-write (a
+  mount of the folder above it, or of the whole home) can still be swapped
+  from a running Sandbox. aishell warns about that layout and goes on with
+  the start.
+- Every folder Playbook Skill in `~/.agents/skills` is a link. Harnesses that
+  read `~/.agents/skills` must follow a linked Skill folder: OpenCode does
+  (host check 3), and so does Claude Code through its `--add-dir`
+  `.claude/skills` link (host check 4).
+- The start-time checks read the host folder. A Skill that is a link leading
+  outside the Playbook passes them and shows as a dangling entry in the
+  Sandbox.

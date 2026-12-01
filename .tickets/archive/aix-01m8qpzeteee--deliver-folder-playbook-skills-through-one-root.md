@@ -1,36 +1,37 @@
 ---
 id: aix-01m8qpzeteee
 title: Deliver folder Playbook Skills through one root mount, linked inside the Sandbox
-status: open
+status: closed
 type: task
 priority: 2
 mode: afk
 created: '2026-12-01T02:29:41.326192768Z'
-updated: '2026-12-01T15:39:27.267553145Z'
+updated: '2026-12-01T15:55:43.142819352Z'
+closed: '2026-12-01T15:55:43.142819352Z'
 tags:
 - ready-for-agent
 - settled
 acceptance:
 - title: The docker argv for a folder Playbook holds no per-Skill host bind
-  done: false
+  done: true
 - title: Each folder Playbook gets exactly one read-only root bind at a container-only path
-  done: false
+  done: true
 - title: The entrypoint block links each selected Skill to ~/.agents/skills/<name> (entrypoint block test)
-  done: false
+  done: true
 - title: A link inside skills/ pointing at a host path outside the Playbook does not expose that path (test across resolve, argv and entrypoint fixtures)
-  done: false
+  done: true
 - title: The argv with no Playbook is unchanged
-  done: false
+  done: true
 - title: docs/CONFIGURATION.md recipe section states the guarantee
-  done: false
+  done: true
 - title: 'docs/adr/0014-playbooks-pinned-by-sha-and-delivered-through-agents-skills.md carries the approved amendment verbatim (Edits A and B and the new "## Amendment: folder Playbooks are delivered through one root bind" section, as quoted under ### Decisions)'
-  done: false
+  done: true
 - title: 'A Playbook name outside the Agent Skills name rule, given or default, folder or git, stops the start with an error naming the Playbook (refused-case tests: a name with /, : or .., a folder basename and a git basename outside the rule)'
-  done: false
+  done: true
 - title: A folder Playbook whose root lies inside a read-write mounts source gets a warning naming the Playbook and the mounts entry, and the start goes on; a mounts source equal to the root does not warn
-  done: false
+  done: true
 - title: docs/CONFIGURATION.md lists the Playbook name error and the read-write layout warning
-  done: false
+  done: true
 links:
 - aix-01m8s420hahn
 ---
@@ -186,3 +187,11 @@ Host check 4 PASS (2026-12-01T13:56Z, host Linux x86_64, aishell 4.6.0 at a42766
 **2026-12-01T15:16:14.948230436Z**
 
 2026-12-01: removed the host-needed tag. It covered host checks 3 and 4, which both passed (notes 2026-12-01T12:36Z and 14:42Z); decision (5) of 2026-12-01T12:45Z has the ticket land unattended once the host check passes.
+
+**2026-12-01T15:55:42.727437253Z**
+
+Proposed amendment (land, 2026-12-01): the read-write layout warning follows decision 3 and covers only `mounts` sources. A folder Playbook inside the project folder (always mounted read-write) or inside a read-write Harness config mount can also be replaced from a running Sandbox before the next start, and gets no warning. The project config sits in the same read-write mount, so an agent there can already add any `mounts` entry; widening the warning to the project and Harness config mounts is the user's call.
+
+**2026-12-01T15:55:43.142819352Z**
+
+Folder Playbooks are bound once, read-only, at /aishell/playbooks/<name>, and the entrypoint links each selected Skill into ~/.agents/skills, so a link under skills/ cannot reach an unmounted host folder; git Playbooks keep per-Skill mounts. Playbook names (given or default) must follow the Agent Skills name rule; a folder Playbook inside a read-write mounts source warns. ADR 0014 carries the approved amendment verbatim.
