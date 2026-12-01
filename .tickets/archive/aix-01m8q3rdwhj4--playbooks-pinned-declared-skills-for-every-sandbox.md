@@ -1,21 +1,22 @@
 ---
 id: aix-01m8q3rdwhj4
 title: 'Playbooks: pinned, declared Skills for every Sandbox'
-status: open
+status: closed
 type: epic
 priority: 2
 mode: afk
 created: '2026-11-30T20:53:48.049339715Z'
-updated: '2026-12-01T02:08:13.728561158Z'
+updated: '2026-12-01T11:57:05.603684126Z'
+closed: '2026-12-01T11:57:05.603684126Z'
 tags:
 - ready-for-agent
 acceptance:
 - title: The user reruns host check 1 cases B, D and E (wip/land/playbooks-host-check-1.sh) against the built feature and the result is recorded on the epic
-  done: false
+  done: true
 - title: The user runs host check 3 (wip/land/playbooks-host-check-3.sh) and the result is recorded on the epic
-  done: false
+  done: true
 - title: The user runs the duplicate mount point host check (`docker run --rm -v /tmp:/x --mount type=tmpfs,destination=/x alpine true`) and the result is recorded on the epic
-  done: false
+  done: true
 ---
 
 ## Problem Statement
@@ -151,3 +152,11 @@ See ADR 0014 for why pins are shas only and why aishell owns `~/.agents/skills`.
 **2026-12-01T00:09:04.353473205Z**
 
 2026-12-01: the Playbook map entry key ref is renamed to pin in code, tests, CONFIGURATION.md, CHANGELOG, story 5, Entry forms and aix-01m8q49a95e8; an old ref key is an unknown-key error, no alias. The CLI argument of aishell playbooks pin <url> <ref> is unchanged.
+
+**2026-12-01T11:56:57.739279778Z**
+
+2026-12-01T11:56Z host batch (wip/land/playbooks-host-batch.sh --rebuild, run by the user on the host, 2026-12-01T11:48Z, aishell 4.6.0 from source at 2c5ebf0, docker 29.9.0): all PASS. 1B, 1D, 1E (check 1 rerun B/D/E against the built feature): host skills/ created empty and owned by the user, Skill visible, ~/.agents/skills writable and ln -s works, read-only ~/.agents starts. 2 (check 3): OpenCode v2.4.3 lists a Skill linked with ln -s in the same session. 3a: Docker refuses --mount tmpfs over a -v bind at the same path ("Duplicate mount point", exit 125). 3b: a mounts entry at exactly ~/.agents/skills is dropped with a warning and the start succeeds. T: ~ in a mounts container path expands. 4 (optional): Claude init lists the Playbook Skill via --add-dir. First run 10:18Z had failed 1B/1D, fixed by aix-01m8rk6cdddk (2c5ebf0).
+
+**2026-12-01T11:57:05.603684126Z**
+
+Playbooks landed: folder and git Playbooks at a pin, map entries, filters and collisions, aishell check, playbooks pin and prune, writable Skills through an ordinary mount, Agent Skills names, ~ in mount paths, tmpfs-mode fix; host batch all PASS 2026-12-01T11:48Z. Gate skipped: ticket files only.
