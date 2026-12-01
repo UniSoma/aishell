@@ -115,11 +115,7 @@ export ANTHROPIC_API_KEY=sk-ant-...
 aishell claude
 ```
 
-Or pass via `--env` flag:
-
-```bash
-aishell --env ANTHROPIC_API_KEY=sk-ant-... claude
-```
+aishell passes `ANTHROPIC_API_KEY` into the container by name, so the key stays out of the `aishell` and `docker` command lines.
 
 Get API keys from: https://console.anthropic.com/settings/keys
 
@@ -233,13 +229,16 @@ export GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json
 aishell opencode
 ```
 
-Pass the credentials file into the container:
+OpenCode does not pass `GOOGLE_APPLICATION_CREDENTIALS` through, so mount the file at the same path and pass the variable by name in `.aishell/config.yaml`:
 
-```bash
-aishell --mount $GOOGLE_APPLICATION_CREDENTIALS:/creds/gcp.json \
-  --env GOOGLE_APPLICATION_CREDENTIALS=/creds/gcp.json \
-  opencode
+```yaml
+mounts:
+  - /path/to/service-account.json
+env:
+  GOOGLE_APPLICATION_CREDENTIALS:
 ```
+
+When Gemini CLI is also enabled at setup, aishell already mounts the file and passes the variable, so leave these entries out.
 
 ### Usage
 
@@ -521,11 +520,7 @@ export GEMINI_API_KEY=...
 aishell gemini
 ```
 
-Or pass via `--env` flag:
-
-```bash
-aishell --env GEMINI_API_KEY=... gemini
-```
+aishell passes `GEMINI_API_KEY` and `GOOGLE_API_KEY` into the container by name, so the key stays out of the `aishell` and `docker` command lines.
 
 Get API keys from: https://aistudio.google.com/app/apikey
 
@@ -535,10 +530,10 @@ For Vertex AI, set `GOOGLE_APPLICATION_CREDENTIALS`:
 
 ```bash
 export GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json
-aishell --mount $GOOGLE_APPLICATION_CREDENTIALS:/creds/gcp.json \
-  --env GOOGLE_APPLICATION_CREDENTIALS=/creds/gcp.json \
-  gemini
+aishell gemini
 ```
+
+aishell passes the variable through and mounts the file it names read-only at the same path in the container.
 
 ### Usage
 
@@ -985,7 +980,7 @@ Skills declared as Playbooks in `config.yaml` (see [playbooks](CONFIGURATION.md#
 **API key not recognized:**
 - Check that the environment variable name matches the harness requirements
 - Verify the API key format and permissions
-- Pass the key explicitly with `--env`: `aishell --env KEY=value harness`
+- Export the key on the host before running `aishell <harness>`. For a key the harness does not pass through, add its name to `env:` in the config with no value (`KEY:` in the map form, or a bare `KEY` in the list form), so aishell passes it from the host by name
 
 ### Configuration Persistence
 
