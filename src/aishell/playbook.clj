@@ -5,10 +5,13 @@
    `resolve` turns a merged config into a delivery plan: the Skills to mount,
    the errors that stop the start, the warnings to print, the `mounts`
    entries to leave out, the host folders aishell creates first so Docker
-   does not create them as root (ADR 0014), and the git pins the cache lacks.
-   It reads the filesystem and writes nothing. `fetch!` runs git on the host
-   to fill the pin cache, and `prepare!` resolves, fetches and resolves
-   again; those two are the only public functions here that write."
+   does not create them as root (ADR 0014), and the git pins the Playbook
+   cache lacks. It reads the filesystem and writes nothing. `fetch!` runs git
+   on the host to fill the Playbook cache, and `prepare!` resolves, fetches
+   and resolves again. `record-use!` stamps each cached pin a start uses, and
+   `prune-candidates` and `prune!` pick and remove the pins left unused;
+   `pin` resolves a tag or branch to the entry that pins it. Of the public
+   functions, only `fetch!`, `prepare!`, `record-use!` and `prune!` write."
   (:refer-clojure :exclude [resolve])
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
@@ -155,6 +158,11 @@
         bytes (.digest md (.getBytes ^String url "UTF-8"))]
     (subs (apply str (map #(format "%02x" (bit-and % 0xff)) bytes)) 0 16)))
 
+(defn- pin-dir
+  "The Playbook cache folder of git Playbook `url` at `sha`, under `home`."
+  [home url sha]
+  (str (fs/path (cache-root home) (url-hash url) sha)))
+
 (defn- git-pin
   "Either {:url :sha} for git entry url#sha, the pin lowercased, or {:error
    msg} when the URL is empty or the pin is not a full 40-hex commit sha.
@@ -191,11 +199,12 @@
 
 (defn- git-playbook
   "Skills, errors and warnings of one git Playbook from its cached checkout,
-   or the pin to fetch under :fetch when the cache lacks it."
+   with the checkout's folder under :pin, or the pin to fetch under :fetch
+   when the Playbook cache lacks it."
   [{:keys [label url sha] :as pb} home]
-  (let [dir (str (fs/path (cache-root home) (url-hash url) sha))]
+  (let [dir (pin-dir home url sha)]
     (if (fs/directory? dir)
-      (contained-skills label dir (playbook-skills pb dir))
+      (assoc (contained-skills label dir (playbook-skills pb dir)) :pin dir)
       {:skills [] :errors [] :fetch [{:playbook label :url url :sha sha :dir dir}]})))
 
 (def ^:private map-keys
@@ -379,6 +388,8 @@
      :host-dirs       host folders to create before the start, owned by the user
      :fetch           [{:playbook label :url url :sha pin :dir cache-dir}], the
                       git pins the cache lacks, each once, for `fetch!`
+     :pins            the Playbook cache folders of the cached git
+                      Playbooks, each once, for `record-use!`
 
    A map entry {source, ref, skills, name} means the string source#ref (or
    source). Entries for the same Playbook (one folder, or one URL at one pin)
@@ -421,7 +432,8 @@
      :dropped-mounts dropped
      :host-dirs (if-let [{:keys [host]} shown] (if (fs/exists? host) [] [host]) [])
      :fetch (->> (mapcat :fetch results)
-                 (reduce (fn [acc pin] (if (some #(= (:dir pin) (:dir %)) acc) acc (conj acc pin))) []))}))
+                 (reduce (fn [acc pin] (if (some #(= (:dir pin) (:dir %)) acc) acc (conj acc pin))) []))
+     :pins (vec (distinct (keep :pin results)))}))
 
 (defn- host-env
   "The environment aishell was started with."
@@ -454,14 +466,20 @@
     (catch java.io.IOException e
       {:exit 127 :out "" :err (str "cannot run git: " (.getMessage e))})))
 
+(defn- git-error
+  "The error text of a failed git run of `command`: git's stderr, or the
+   exit code when git printed nothing."
+  [command {:keys [exit err]}]
+  (let [err (str/trim (str err))]
+    (if (str/blank? err) (str "git " command " exited " exit) err)))
+
 (defn- git!
   "Run git with `args` in `dir`. Returns nil on success, else git's error
    text, or the exit code when git printed nothing."
   [dir & args]
-  (let [{:keys [exit err]} (shell-git dir args)]
-    (when-not (zero? exit)
-      (let [err (str/trim (str err))]
-        (if (str/blank? err) (str "git " (first args) " exited " exit) err)))))
+  (let [result (shell-git dir args)]
+    (when-not (zero? (:exit result))
+      (git-error (first args) result))))
 
 (defn- run-steps
   "Run each git argv in `steps` in `dir`, stopping at the first failure.
@@ -565,3 +583,164 @@
    plan has no Skills."
   [plan]
   (when (seq (:skills plan)) claude-playbook-dir))
+
+
+(defn- ls-remote-refs
+  "{:refs map} of refname to commit for the refs `git ls-remote` lists for
+   `ref` in `url`, a peeled annotated tag in place of its tag object, or
+   {:error msg}."
+  [url ref]
+  (let [{:keys [exit out] :as result} (shell-git (util/get-home) ["ls-remote" "--" url ref (str ref "^{}")])]
+    (if-not (zero? exit)
+      {:error (str "cannot read " url ": " (git-error "ls-remote" result))}
+      (let [pairs (for [line (str/split-lines (str out))
+                        :let [[sha refname] (str/split line #"\t")]
+                        :when (and sha refname)]
+                    [refname sha])
+            tags (into {} (remove #(str/ends-with? (first %) "^{}")) pairs)
+            peeled (into {} (keep (fn [[refname sha]]
+                                    (when (str/ends-with? refname "^{}")
+                                      [(subs refname 0 (- (count refname) 3)) sha])))
+                         pairs)]
+        {:refs (merge tags peeled)}))))
+
+(defn pin
+  "The ready-to-paste Playbook entry for `ref` of the repository at `url`,
+   resolved on the host with `git ls-remote` and the user's credentials:
+   {:entry \"- <url>#<sha>  # <ref>\"}, with :warning when a tag and a branch of
+   that name point at different commits. The exact refname wins, then
+   refs/tags/<ref>, then refs/heads/<ref> (the gitrevisions order); an
+   annotated tag gives its commit. {:error msg} when git fails or no ref
+   matches. Writes nothing."
+  [url ref]
+  (let [{:keys [refs error]} (ls-remote-refs url ref)
+        tag (get refs (str "refs/tags/" ref))
+        head (get refs (str "refs/heads/" ref))
+        sha (or (get refs ref) tag head)]
+    (cond
+      error {:error error}
+      (nil? sha) {:error (str ref " does not name a tag or branch in " url)}
+      :else (cond-> {:entry (str "- " url "#" sha "  # " ref)}
+              (and (nil? (get refs ref)) tag head (not= tag head))
+              (assoc :warning (str ref " is both a tag and a branch; using the tag's commit " tag
+                                   ", not refs/heads/" ref " at " head))))))
+
+(defn record-use!
+  "Stamp now as the last use of each Playbook cache folder in the plan's
+   :pins, as the folder's modification time. A folder that is missing or cannot be stamped
+   is passed over: a start never fails on a stamp."
+  [plan]
+  (let [now (java.nio.file.attribute.FileTime/from (java.time.Instant/now))]
+    (doseq [dir (:pins plan)]
+      (try
+        (when (fs/directory? dir) (fs/set-last-modified-time dir now))
+        (catch Exception _ nil)))))
+
+(defn declared-pin-dirs
+  "The Playbook cache folders of the git Playbooks the `configs` declare (a project
+   config and the global config, say; nil entries are skipped), read the way
+   `resolve` reads entries. An entry that does not parse declares nothing."
+  [configs project-dir home]
+  (set (for [config configs
+             :let [entries (:playbooks config)]
+             :when (sequential? entries)
+             entry entries
+             :let [{:keys [kind url sha]} (playbook-of entry project-dir)]
+             :when (= :git kind)]
+         (pin-dir home url sha))))
+
+(defn- visible-dirs
+  "The directories directly in `dir` whose names do not start with a dot."
+  [dir]
+  (if (fs/directory? dir)
+    (->> (fs/list-dir dir)
+         (filter fs/directory?)
+         (remove #(str/starts-with? (str (fs/file-name %)) "."))
+         (map str))
+    []))
+
+(defn- last-used
+  "The last-use stamp of pin folder `dir`, an Instant, or nil when it is gone."
+  [dir]
+  (try (.toInstant ^java.nio.file.attribute.FileTime (fs/last-modified-time dir))
+       (catch Exception _ nil)))
+
+(defn pin-label
+  "Playbook cache folder `dir` of a pin as <url-hash>/<sha>, the name prune
+   shows."
+  [dir]
+  (str (fs/file-name (fs/parent dir)) "/" (fs/file-name dir)))
+
+(defn- path-forms
+  "`path` as written and, when it exists, with symlinks resolved."
+  [path]
+  (cond-> #{(str path)}
+    (fs/exists? path) (conj (str (fs/real-path path)))))
+
+(def prune-age
+  "How long a pin goes unused before `prune-candidates` selects it without
+   all?."
+  (java.time.Duration/ofDays 30))
+
+(defn prune-candidates
+  "The cached pins to prune, oldest last use first, as [{:dir :last-used}].
+   Lists <cache>/<url-hash>/<sha> under `home`, skipping dot-folders such as
+   a fetch's temporary folder. A pin in `declared` (cache folders, see
+   `declared-pin-dirs`) is spared, and so is a pin that is a path in
+   `mounted`, the mount sources of the running containers, or holds one.
+   Without `all?`, only a pin last used more than `prune-age` before `now`
+   is a candidate."
+  [{:keys [home now declared mounted all?]}]
+  (let [cutoff (.minus ^java.time.Instant now ^java.time.Duration prune-age)
+        sources (into #{} (mapcat path-forms) mounted)
+        in-use? (fn [dir]
+                  (let [forms (path-forms dir)]
+                    (or (some (set declared) forms)
+                        (some (fn [form]
+                                (some #(or (= % form) (str/starts-with? % (str form "/"))) sources))
+                              forms))))]
+    (->> (visible-dirs (cache-root home))
+         (mapcat visible-dirs)
+         (keep (fn [dir]
+                 (when-let [used (last-used dir)]
+                   (when (and (not (in-use? dir))
+                              (or all? (.isBefore used cutoff)))
+                     {:dir dir :last-used used}))))
+         (sort-by :last-used)
+         vec)))
+
+(defn- remove-pin!
+  "Remove one candidate pin. Returns its :result: :removed, :gone when it no
+   longer exists, :skipped when its last use changed since it was listed, or
+   :error with :error msg."
+  [{:keys [dir] :as candidate}]
+  (let [used (last-used dir)]
+    (cond
+      (nil? used) :gone
+      (not= used (:last-used candidate)) :skipped
+      :else
+      (let [parent (fs/parent dir)
+            ;; A rename within the same folder is atomic: the pin is whole or absent
+            doomed (fs/path parent (str ".prune-" (fs/file-name dir) "-" (random-uuid)))]
+        (java.nio.file.Files/move (fs/path dir) doomed (make-array java.nio.file.CopyOption 0))
+        (fs/delete-tree doomed)
+        (when (empty? (fs/list-dir parent))
+          (try (fs/delete parent) (catch Exception _ nil)))
+        :removed))))
+
+(defn prune!
+  "Remove each candidate `prune-candidates` returned from the Playbook
+   cache. A pin whose last use changed since it was listed is skipped, so a
+   start that used it meanwhile keeps it. Each pin is renamed aside before it
+   is deleted, so no start reads a half-removed checkout, and an <url-hash>
+   folder left empty goes too. Returns [{:dir :result}], :result one of
+   :removed, :skipped, :gone or :error, the last with :error msg."
+  [candidates]
+  (mapv (fn [{:keys [dir] :as candidate}]
+          (try
+            {:dir dir :result (remove-pin! candidate)}
+            (catch java.nio.file.NoSuchFileException _
+              {:dir dir :result :gone})
+            (catch Exception e
+              {:dir dir :result :error :error (.getMessage e)})))
+        candidates))

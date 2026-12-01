@@ -11,6 +11,9 @@
             [aishell.docker.volume :as vol]
             [aishell.harness :as harness]
             [aishell.output :as output]
+            [aishell.playbook :as playbook]
+            [aishell.config :as config]
+            [aishell.util :as util]
             [aishell.run :as run]
             [aishell.state :as state]
             [aishell.update-check :as update-check]
@@ -576,7 +579,7 @@
 (deftest name-and-unsafe-are-refused-on-aishells-own-subcommands
   (doseq [flag-args [["--unsafe"] ["--name" "foo"]]
           cmd ["exec" "attach" "a" "vscode" "ps" "setup" "update" "check"
-               "volumes" "info" "upgrade"]]
+               "volumes" "playbooks" "info" "upgrade"]]
     (testing (str/join " " (conj flag-args cmd))
       (let [[kind msg] (dispatched (conj flag-args cmd))]
         (is (= :error kind))
@@ -763,9 +766,129 @@
       (is (false? (:unsafe-docker-args opts))))))
 
 (deftest unsafe-docker-args-is-refused-where-no-sandbox-starts
-  (doseq [cmd ["attach" "a" "ps" "setup" "update" "check" "volumes" "info" "upgrade"]]
+  (doseq [cmd ["attach" "a" "ps" "setup" "update" "check" "volumes" "playbooks" "info" "upgrade"]]
     (testing cmd
       (let [[kind msg] (dispatched ["--unsafe-docker-args" cmd])]
         (is (= :error kind))
         (is (str/includes? msg "--unsafe-docker-args"))
         (is (str/includes? msg cmd))))))
+
+(defn- playbooks-run
+  "Run cli/dispatch on `args` with the update check stubbed and `input` as
+   stdin. Returns {:out :err :exit}, :exit the code output/exit! got or nil."
+  ([args] (playbooks-run args ""))
+  ([args input]
+   (let [err (java.io.StringWriter.)
+         exit (atom nil)
+         out (with-out-str
+               (binding [*err* err]
+                 (with-in-str input
+                   (with-redefs [update-check/maybe-check-for-update (fn [& _])
+                                 output/exit! (fn [code] (reset! exit code) (throw (ex-info "exit" {})))]
+                     (try (cli/dispatch args)
+                          (catch clojure.lang.ExceptionInfo _ nil))))))]
+     {:out out :err (str err) :exit @exit})))
+
+(deftest playbooks-pin-prints-the-entry-and-nothing-else
+  (with-redefs [playbook/pin (fn [url ref]
+                               (is (= ["https://x/pb.git" "v1"] [url ref]))
+                               {:entry "- https://x/pb.git#abc  # v1"})]
+    (let [{:keys [out exit]} (playbooks-run ["playbooks" "pin" "https://x/pb.git" "v1"])]
+      (is (nil? exit))
+      (is (= "- https://x/pb.git#abc  # v1\n" out))))
+  (testing "a warning goes to stderr"
+    (with-redefs [playbook/pin (constantly {:entry "- u#abc  # dup" :warning "dup is both"})]
+      (let [{:keys [out err]} (playbooks-run ["playbooks" "pin" "u" "dup"])]
+        (is (= "- u#abc  # dup\n" out))
+        (is (str/includes? err "dup is both")))))
+  (testing "an error exits 1"
+    (with-redefs [playbook/pin (constantly {:error "nope does not name a tag or branch in u"})]
+      (let [{:keys [out err exit]} (playbooks-run ["playbooks" "pin" "u" "nope"])]
+        (is (= 1 exit))
+        (is (= "" out))
+        (is (str/includes? err "nope does not name")))))
+  (testing "a wrong argument count is a usage error"
+    (let [{:keys [err exit]} (playbooks-run ["playbooks" "pin" "u"])]
+      (is (= 1 exit))
+      (is (str/includes? err "aishell playbooks pin <url> <ref>")))))
+
+(defn- prune-run
+  "Run `aishell playbooks prune` with `flags` and stdin `input` against a temp
+   home holding three pins unused for 40 days: :old, one the project declares
+   and one a running container mounts. `docker-answer` :mounted makes Docker
+   report the third pin's Skill mount; any other value is Docker's answer as
+   given. Returns the run's {:out :err :exit} with :old, the pins left as
+   :left and the two pins prune must keep as :spared."
+  [flags input docker-answer]
+  (let [home (str (fs/create-temp-dir))
+        now (java.time.Instant/now)
+        declared-entry (str "https://x/pb.git#" (apply str (repeat 40 "b")))
+        pin! (fn [sha]
+               (let [dir (if (= sha (apply str (repeat 40 "b")))
+                           (fs/path (first (playbook/declared-pin-dirs [{:playbooks [declared-entry]}] home home)))
+                           (fs/path (playbook/cache-root home) "1111111111111111" sha))]
+                 (fs/create-dirs dir)
+                 (fs/set-last-modified-time dir (java.nio.file.attribute.FileTime/from (.minus now (java.time.Duration/ofDays 40))))
+                 (str dir)))
+        [a b c] (map #(apply str (repeat 40 %)) ["a" "b" "c"])]
+    (try
+      (let [old (pin! a) declared (pin! b) mounted (pin! c)]
+        (with-redefs [util/get-home (constantly home)
+                      config/load-config (constantly {:playbooks [declared-entry]})
+                      config/load-yaml-config (constantly nil)
+                      docker/running-mount-sources (constantly (if (= :mounted docker-answer)
+                                                                 {:sources #{(str mounted "/skills/alpha")}}
+                                                                 docker-answer))]
+          (assoc (playbooks-run (into ["playbooks" "prune"] flags) input)
+                 :old old
+                 :left (set (filter fs/exists? [old declared mounted]))
+                 :spared #{declared mounted})))
+      (finally (fs/delete-tree home)))))
+
+(deftest playbooks-prune-asks-then-removes-unused-pins
+  (testing "y removes the old pin, sparing declared and mounted ones"
+    (let [{:keys [out left spared old]} (prune-run [] "y\n" :mounted)]
+      (is (str/includes? out "The following Playbook pins will be removed:"))
+      (is (str/includes? out (str "1111111111111111/" (fs/file-name old))))
+      (is (str/includes? out "Prune complete."))
+      (is (= spared left))))
+  (testing "n removes nothing"
+    (let [{:keys [old left]} (prune-run [] "n\n" :mounted)]
+      (is (contains? left old))))
+  (testing "--yes skips the prompt"
+    (let [{:keys [out left spared]} (prune-run ["--yes"] "" :mounted)]
+      (is (not (str/includes? out "(y/n)")))
+      (is (= spared left))))
+  (testing "a failing Docker read stops prune before anything is listed"
+    (let [{:keys [out err exit left old]} (prune-run ["--yes"] "" {:error "permission denied"})]
+      (is (= 1 exit))
+      (is (str/includes? err "permission denied"))
+      (is (not (str/includes? out "will be removed")))
+      (is (contains? left old)))))
+
+(deftest playbooks-prune-all-drops-the-age-limit
+  (let [home (str (fs/create-temp-dir))
+        dir (fs/path (playbook/cache-root home) "1111111111111111" (apply str (repeat 40 "a")))]
+    (try
+      (fs/create-dirs dir)
+      (with-redefs [util/get-home (constantly home)
+                    config/load-config (constantly nil)
+                    config/load-yaml-config (constantly nil)
+                    docker/running-mount-sources (constantly {:sources #{}})]
+        (testing "a recent pin is kept without --all"
+          (is (str/includes? (:out (playbooks-run ["playbooks" "prune" "--yes"])) "No Playbook pins to prune."))
+          (is (fs/exists? dir)))
+        (testing "and removed with --all"
+          (playbooks-run ["playbooks" "prune" "--all" "--yes"])
+          (is (not (fs/exists? dir)))))
+      (finally (fs/delete-tree home)))))
+
+(deftest playbooks-commands-appear-in-help
+  (is (str/includes? (with-out-str (cli/print-help)) "playbooks"))
+  (let [{:keys [out]} (playbooks-run ["playbooks" "--help"])]
+    (is (str/includes? out "aishell playbooks pin"))
+    (is (str/includes? out "--all")))
+  (is (str/includes? (:out (playbooks-run ["playbooks"])) "Subcommands"))
+  (let [{:keys [err exit]} (playbooks-run ["playbooks" "bogus"])]
+    (is (= 1 exit))
+    (is (str/includes? err "Valid subcommands: pin, prune"))))

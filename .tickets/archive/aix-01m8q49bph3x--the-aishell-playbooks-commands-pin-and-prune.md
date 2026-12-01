@@ -1,29 +1,30 @@
 ---
 id: aix-01m8q49bph3x
 title: 'The aishell playbooks commands: pin and prune'
-status: open
+status: closed
 type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:02.857363293Z'
-updated: '2026-11-30T23:49:46.066703424Z'
+updated: '2026-12-01T00:06:31.085135193Z'
+closed: '2026-12-01T00:06:31.085135193Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
 - settled
 acceptance:
 - title: playbooks pin prints <url>#<sha> with the ref as a comment, resolving annotated tags; an unknown ref errors
-  done: false
+  done: true
 - title: pin neither edits config nor fetches
-  done: false
+  done: true
 - title: Every start stamps last use on the pins it mounts
-  done: false
+  done: true
 - title: prune removes pins unused for 30 days after confirmation, sparing declared and running-Sandbox pins
-  done: false
+  done: true
 - title: prune --all drops the age limit but still spares pins in use
-  done: false
+  done: true
 - title: Both commands appear in help and docs
-  done: false
+  done: true
 deps:
 - aix-01m8q499wkem
 ---
@@ -69,3 +70,17 @@ Implementation (assumed):
 - Depth: `aishell.playbook` gains `pin`, `prune-candidates`, a removal function and a stamp function, each the one entry for a rule the epic places there; the selection is a pure function over data plus a cache listing, so the CLI's Docker and prompt stay outside. The Docker read is one function next to the other `docker ps`/`inspect` readers. `playbook.clj` is about 570 lines and stays under 1000 with this slice. `all?` is a selection input, not a mode that changes the caller's path.
 - No door sweep: the slice adds no access or ingress rule. `prune` deletes only folders it lists under the cache root, never a path built from user input; `pin`'s only untrusted-looking inputs are the user's own URL and ref, passed to git after `--` as data, never to a shell.
 - No third-party workaround. The 30-day limit is a check the code runs on the stamp, not a bound on a derived quantity.
+
+## Notes
+
+**2026-11-30T23:59:59.379661860Z**
+
+Proposed amendment (land, 2026-11-30): prune's output keeps volumes prune's shape where the Decisions give none: each candidate line reads `  - <url-hash>/<sha>  last used <date>` (the Decisions name the line without the `  - ` prefix), and a pin skipped because a start used it since listing prints `Skipping <url-hash>/<sha> (used since it was listed)`, as volumes prune prints a skip. `pin-label` (the <url-hash>/<sha> name) lives in aishell.playbook, which owns the cache layout.
+
+**2026-12-01T00:06:07.100969538Z**
+
+aishell playbooks pin <url> <ref> prints a ready-to-paste entry (git ls-remote on the host, annotated tags peeled, tag before branch); every start stamps last use on its cached pins; aishell playbooks prune [--all] [--yes] removes pins unused for 30 days after confirmation, sparing pins the project or global config declares and those a running container mounts; help, CONFIGURATION.md and CHANGELOG.
+
+**2026-12-01T00:06:31.085135193Z**
+
+aishell playbooks pin <url> <ref> prints a ready-to-paste entry (git ls-remote on the host, annotated tags peeled, tag before branch); every start stamps last use on its cached pins; aishell playbooks prune [--all] [--yes] removes pins unused for 30 days after confirmation, sparing pins the project or global config declares and those a running container mounts; help, CONFIGURATION.md and CHANGELOG.

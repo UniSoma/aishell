@@ -62,7 +62,7 @@
   (testing "the attach alias 'a' is part of the vocabulary"
     (is (contains? output/known-commands "a")))
   (testing "the vocabulary is exactly aishell's command surface"
-    (is (= #{"setup" "update" "check" "exec" "ps" "volumes" "attach" "a"
+    (is (= #{"setup" "update" "check" "exec" "ps" "volumes" "playbooks" "attach" "a"
              "vscode" "upgrade" "info"
               "claude" "opencode" "codex" "copilot" "gemini" "pi" "omp"}
            output/known-commands))))

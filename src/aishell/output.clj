@@ -99,7 +99,7 @@
    `a` is the attach alias; `vscode` is a command, not a Harness, so it has
    no registry row. Dispatch reads this set directly where the narrower
    \"not a harness\" meaning is what it needs."
-  #{"setup" "update" "check" "exec" "ps" "volumes" "attach" "a"
+  #{"setup" "update" "check" "exec" "ps" "volumes" "playbooks" "attach" "a"
     "vscode" "upgrade" "info"})
 
 (def known-commands

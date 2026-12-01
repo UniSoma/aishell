@@ -88,3 +88,28 @@
       (when (zero? exit)
         (format-size (str/trim out))))
     (catch Exception _ nil)))
+
+(defn running-mount-sources
+  "The host paths mounted into the running containers, as {:sources set}.
+   No sources when the docker command is missing or its daemon is not
+   running, since then no container runs. {:error msg} when `docker ps` or
+   `docker inspect` fails otherwise."
+  []
+  (if-not (and (docker-available?) (docker-running?))
+    {:sources #{}}
+    (try
+      (let [failure (fn [{:keys [exit err]}]
+                      (str "docker exited " exit (when-not (str/blank? err) (str ": " (str/trim err)))))
+            ps (p/shell {:out :string :err :string :continue true} "docker" "ps" "-q")
+            ids (when (zero? (:exit ps)) (remove str/blank? (str/split-lines (str (:out ps)))))]
+        (cond
+          (not (zero? (:exit ps))) {:error (failure ps)}
+          (empty? ids) {:sources #{}}
+          :else
+          (let [inspect (apply p/shell {:out :string :err :string :continue true}
+                               "docker" "inspect" "--format" "{{range .Mounts}}{{println .Source}}{{end}}" ids)]
+            (if (zero? (:exit inspect))
+              {:sources (set (remove str/blank? (map str/trim (str/split-lines (str (:out inspect))))))}
+              {:error (failure inspect)}))))
+      (catch Exception e
+        {:error (.getMessage e)}))))

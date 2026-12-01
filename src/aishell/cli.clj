@@ -22,6 +22,7 @@
             [aishell.upgrade :as upgrade]
             [aishell.info :as info]
             [aishell.pi :as pi]
+            [aishell.playbook :as playbook]
             [aishell.util :as util]
             [aishell.update-check :as update-check]))
 
@@ -330,6 +331,7 @@
   (println (str "  " output/CYAN "exec" output/NC "       Run one-off command in container"))
   (println (str "  " output/CYAN "ps" output/NC "         List project containers"))
   (println (str "  " output/CYAN "volumes" output/NC "    Manage harness and VSCode server volumes"))
+  (println (str "  " output/CYAN "playbooks" output/NC "  Pin a Playbook by sha, prune the Playbook cache"))
   (println (str "  " output/CYAN "attach, a" output/NC "  Attach to running container"))
   (println (str "  " output/CYAN "vscode" output/NC "     Open VSCode in a running or new Sandbox"))
   (println (str "  " output/CYAN "info" output/NC "       Show image stack and installed tools"))
@@ -730,6 +732,107 @@
                          "\n\nValid subcommands: list, prune"
                          "\n\nTry: aishell volumes --help")))))
 
+(def playbooks-prune-spec
+  {:all {:coerce :boolean :desc "Drop the 30-day limit; pins in use are still kept"}
+   :yes {:alias :y :coerce :boolean :desc "Skip confirmation prompt"}})
+
+(defn print-playbooks-help
+  "Print help for the playbooks command."
+  []
+  (println (str output/BOLD "Usage:" output/NC " aishell playbooks SUBCOMMAND"))
+  (println)
+  (println "Pin git Playbooks by commit sha and prune the Playbook cache.")
+  (println)
+  (println (str output/BOLD "Subcommands:" output/NC))
+  (println "  pin <url> <ref>  Print a playbooks entry pinning the tag or branch <ref> to its commit sha")
+  (println "  prune            Remove cached pins unused for 30 days, except pins in use")
+  (println)
+  (println (str output/BOLD "Prune Options:" output/NC))
+  (println (cli/format-opts {:spec playbooks-prune-spec
+                             :order [:all :yes]}))
+  (println)
+  (println "Pins in use are the ones the project or global config declares and the")
+  (println "ones a running container has mounted.")
+  (println)
+  (println (str output/BOLD "Examples:" output/NC))
+  (println (str "  " output/CYAN "aishell playbooks pin https://github.com/team/playbook.git v1.4.0" output/NC))
+  (println (str "  " output/CYAN "aishell playbooks prune" output/NC "        Remove pins unused for 30 days"))
+  (println (str "  " output/CYAN "aishell playbooks prune --all" output/NC "  Remove every pin not in use")))
+
+(defn handle-playbooks-pin
+  "Print the playbooks entry for a tag or branch of a git repository, on
+   stdout and alone, so it can be pasted or piped. Writes no config and
+   fetches nothing."
+  [args]
+  (when-not (= 2 (count args))
+    (output/error "Usage: aishell playbooks pin <url> <ref>"))
+  (let [[url ref] args
+        {:keys [entry warning error]} (playbook/pin url ref)]
+    (when error (output/error error))
+    (when warning (output/warn warning))
+    (println entry)))
+
+(defn handle-playbooks-prune
+  "Remove cached Playbook pins after listing them and asking: those unused
+   for 30 days, or with --all every one, sparing the pins the project or
+   global config declares and those a running container mounts. Exits 1,
+   removing nothing, when Docker's mounts cannot be read, and exits 1 after
+   the run when a pin could not be removed."
+  [opts]
+  (let [home (util/get-home)
+        project-dir (System/getProperty "user.dir")
+        {:keys [sources error]} (docker/running-mount-sources)
+        _ (when error
+            (output/error (str "Cannot read the running containers' mounts from Docker: " error
+                               "\nNothing was pruned.")))
+        declared (playbook/declared-pin-dirs
+                  [(config/load-config project-dir)
+                   (config/load-yaml-config (config/global-config-path))]
+                  project-dir home)
+        candidates (playbook/prune-candidates {:home home
+                                               :now (java.time.Instant/now)
+                                               :declared declared
+                                               :mounted sources
+                                               :all? (:all opts)})]
+    (if (empty? candidates)
+      (println "No Playbook pins to prune.")
+      (do
+        (println "The following Playbook pins will be removed:")
+        (doseq [{:keys [dir last-used]} candidates]
+          (println (str "  - " (playbook/pin-label dir) "  last used "
+                        (.toLocalDate (.atZone ^java.time.Instant last-used (java.time.ZoneId/systemDefault))))))
+        (when (or (:yes opts) (prompt-yn "Remove these pins?"))
+          (let [results (playbook/prune! candidates)]
+            (doseq [{:keys [dir result error]} results]
+              (case result
+                :removed (println (str "Removed " (playbook/pin-label dir)))
+                :skipped (println (str "Skipping " (playbook/pin-label dir) " (used since it was listed)"))
+                :gone nil
+                :error (binding [*out* *err*]
+                         (println (str "Cannot remove " (playbook/pin-label dir) ": " error)))))
+            (println "Prune complete.")
+            (when (some #(= :error (:result %)) results)
+              (output/exit! 1))))))))
+
+(defn handle-playbooks
+  "Dispatcher for playbooks subcommands."
+  [args]
+  (let [subcommand (first args)]
+    (cond
+      (or (nil? subcommand) (= subcommand "--help") (= subcommand "-h"))
+      (print-playbooks-help)
+
+      (= subcommand "pin")
+      (handle-playbooks-pin (vec (rest args)))
+
+      (= subcommand "prune")
+      (handle-playbooks-prune (cli/parse-opts (vec (rest args)) {:spec playbooks-prune-spec}))
+
+      :else
+      (output/error (str "Unknown playbooks subcommand: " subcommand
+                         "\n\nValid subcommands: pin, prune"
+                         "\n\nTry: aishell playbooks --help")))))
+
 (defn- ps-row
   "Pure: build the canonical row for one docker container.
    Used by both the JSON path (`format-ps-data`) and the human table
@@ -928,6 +1031,7 @@
                                unsafe-docker-args? (assoc :unsafe-docker-args true)))
         "ps" (handle-ps nil)
         "volumes" (handle-volumes (vec (rest args)))
+        "playbooks" (handle-playbooks (vec (rest args)))
         ("attach" "a") (let [rest-args (vec (rest args))
                              [before-separator _] (split-at-separator rest-args)]
                          (cond

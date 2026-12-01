@@ -265,6 +265,7 @@
           (testing "the second plan reads the Skills from the cache"
             (is (= [] (:errors again)))
             (is (= [] (:fetch again)))
+            (is (= [pin-dir] (:pins again)) "the plan names the cached pin for the last-use stamp")
             (is (= [{:playbook entry :playbook-name "src-repo" :name "alpha" :host-path (str (fs/path pin-dir "skills" "alpha"))}
                     {:playbook entry :playbook-name "src-repo" :name "beta" :host-path (str (fs/path pin-dir "skills" "beta"))}]
                    (:skills again))))
@@ -560,3 +561,156 @@
 (deftest global-map-entries-anchor-at-the-global-config-folder
   (is (= [{:source "/cfg/rel"} {:source "/abs"} {:source "rel" :ref "x"}]
          (playbook/anchor-global-entries [{:source "rel"} {:source "/abs"} {:source "rel" :ref "x"}] "/cfg"))))
+
+
+(defn- pin-repo!
+  "A git repo under `parent` with commits one and two: lightweight tag light
+   and annotated tag rel on one, branch main on two, plus a branch and a tag
+   both named dup at different commits. Returns {:url :one :two :tag-object}."
+  [parent]
+  (let [dir (str (fs/path parent "pin-repo"))
+        git (fn [& args]
+              (let [{:keys [exit out err]} (apply p/shell {:dir dir :out :string :err :string :continue true}
+                                                  "git" "-c" "user.email=t@t" "-c" "user.name=t" args)]
+                (when-not (zero? exit) (throw (ex-info err {})))
+                (str/trim out)))]
+    (fs/create-dirs dir)
+    (git "init" "-q" "-b" "main")
+    (git "commit" "-q" "--allow-empty" "-m" "one")
+    (let [one (git "rev-parse" "HEAD")]
+      (git "tag" "light")
+      (git "tag" "-a" "rel" "-m" "release")
+      (git "tag" "dup")
+      (git "commit" "-q" "--allow-empty" "-m" "two")
+      (git "branch" "dup")
+      {:url (str "file://" dir) :one one :two (git "rev-parse" "HEAD")
+       :tag-object (git "rev-parse" "rel")})))
+
+(defn- pin-in
+  "playbook/pin with HOME at `home` and git's environment limited to PATH and
+   HOME."
+  [home url ref]
+  (with-redefs-fn {#'util/get-home (constantly home)
+                   #'playbook/host-env (constantly {"PATH" (System/getenv "PATH") "HOME" home})}
+    #(playbook/pin url ref)))
+
+(deftest pin-returns-a-ready-to-paste-entry-for-a-tag-or-branch
+  (let [home (temp-dir) parent (temp-dir)]
+    (try
+      (let [{:keys [url one two tag-object]} (pin-repo! parent)]
+        (testing "a lightweight tag"
+          (is (= {:entry (str "- " url "#" one "  # light")} (pin-in home url "light"))))
+        (testing "an annotated tag is peeled to its commit"
+          (is (not= one tag-object))
+          (is (= {:entry (str "- " url "#" one "  # rel")} (pin-in home url "rel"))))
+        (testing "a branch"
+          (is (= {:entry (str "- " url "#" two "  # main")} (pin-in home url "main"))))
+        (testing "a full refname"
+          (is (= {:entry (str "- " url "#" two "  # refs/heads/main")} (pin-in home url "refs/heads/main"))))
+        (testing "a tag and a branch of one name: the tag wins, with a warning naming the branch"
+          (let [{:keys [entry warning]} (pin-in home url "dup")]
+            (is (= (str "- " url "#" one "  # dup") entry))
+            (is (str/includes? warning "refs/heads/dup"))
+            (is (str/includes? warning two))))
+        (testing "pin fills no Playbook cache"
+          (is (not (fs/exists? (fs/path home ".aishell" "cache"))))))
+      (finally (fs/delete-tree home) (fs/delete-tree parent)))))
+
+(deftest pin-refuses-a-ref-that-resolves-to-nothing
+  (let [home (temp-dir) parent (temp-dir)]
+    (try
+      (let [{:keys [url]} (pin-repo! parent)]
+        (testing "an unknown ref names the URL and the ref"
+          (let [{:keys [error entry]} (pin-in home url "nope")]
+            (is (nil? entry))
+            (is (str/includes? error "nope"))
+            (is (str/includes? error url))))
+        (testing "a tail match under another folder does not count"
+          (is (:error (pin-in home url "heads/main")))))
+      (testing "a repository git cannot read gives git's error"
+        (let [bad (str "file://" parent "/missing")
+              {:keys [error]} (pin-in home bad "main")]
+          (is (str/includes? error bad))
+          (is (re-find #"(?i)repository|not found|does not appear" error))))
+      (finally (fs/delete-tree home) (fs/delete-tree parent)))))
+
+(defn- cached-pin!
+  "Create Playbook cache folder <url-hash>/<sha> under `home` with last use
+   `days-ago` days before `now`. Returns its path."
+  [home url-hash sha now days-ago]
+  (let [dir (fs/path (playbook/cache-root home) url-hash sha)]
+    (fs/create-dirs (fs/path dir "skills"))
+    (fs/set-last-modified-time dir (java.nio.file.attribute.FileTime/from (.minus ^java.time.Instant now (java.time.Duration/ofDays days-ago))))
+    (str dir)))
+
+(def ^:private sha-a (apply str (repeat 40 "a")))
+(def ^:private sha-b (apply str (repeat 40 "b")))
+(def ^:private sha-c (apply str (repeat 40 "c")))
+(def ^:private sha-d (apply str (repeat 40 "d")))
+
+(deftest prune-candidates-picks-pins-unused-for-thirty-days
+  (let [home (temp-dir)
+        now (java.time.Instant/now)]
+    (try
+      (let [old (cached-pin! home "1111111111111111" sha-a now 31)
+            recent (cached-pin! home "1111111111111111" sha-b now 29)
+            declared (cached-pin! home "2222222222222222" sha-c now 60)
+            mounted (cached-pin! home "2222222222222222" sha-d now 60)
+            _ (fs/create-dirs (fs/path home ".aishell" "cache" "playbooks" "1111111111111111" ".tmp-123"))
+            inputs {:home home :now now :declared #{declared}
+                    :mounted #{(str mounted "/skills/alpha")}}]
+        (testing "only the old, undeclared, unmounted pin"
+          (is (= [old] (mapv :dir (playbook/prune-candidates inputs)))))
+        (testing "all? drops the age limit but spares declared and mounted pins, oldest first"
+          (is (= [old recent] (mapv :dir (playbook/prune-candidates (assoc inputs :all? true)))))))
+      (finally (fs/delete-tree home)))))
+
+(deftest prune-candidates-with-no-cache-is-empty
+  (let [home (temp-dir)]
+    (try
+      (is (= [] (playbook/prune-candidates {:home home :now (java.time.Instant/now)
+                                            :declared #{} :mounted #{} :all? true})))
+      (finally (fs/delete-tree home)))))
+
+(deftest declared-pin-dirs-reads-git-entries-of-each-config
+  (let [home (temp-dir) project (temp-dir)]
+    (try
+      (let [url "https://example.com/team/pb.git"
+            dirs (playbook/declared-pin-dirs
+                  [{:playbooks [(str url "#" sha-a) "./folder"]}
+                   {:playbooks [{:source url :ref (str/upper-case sha-b)} "bad#v1"]}
+                   nil]
+                  project home)]
+        (is (= 2 (count dirs)))
+        (is (every? #(str/starts-with? % (playbook/cache-root home)) dirs))
+        (is (= #{sha-a sha-b} (set (map #(str (fs/file-name %)) dirs)))))
+      (finally (fs/delete-tree home) (fs/delete-tree project)))))
+
+(deftest prune-removes-candidates-and-skips-pins-used-since-listing
+  (let [home (temp-dir)
+        now (java.time.Instant/now)]
+    (try
+      (let [gone (cached-pin! home "1111111111111111" sha-a now 40)
+            used (cached-pin! home "3333333333333333" sha-b now 40)
+            [c-gone c-used] (playbook/prune-candidates {:home home :now now :declared #{} :mounted #{}})
+            _ (fs/set-last-modified-time used (java.nio.file.attribute.FileTime/from now))
+            results (playbook/prune! [c-gone c-used])]
+        (is (= [gone used] (mapv :dir results)))
+        (is (= [:removed :skipped] (mapv :result results)))
+        (is (not (fs/exists? gone)))
+        (testing "an emptied url-hash folder goes too"
+          (is (not (fs/exists? (fs/parent gone)))))
+        (is (fs/exists? used))
+        (testing "a pin already removed is reported gone"
+          (is (= [:gone] (mapv :result (playbook/prune! [c-gone]))))))
+      (finally (fs/delete-tree home)))))
+
+(deftest record-use-stamps-the-plans-pins
+  (let [home (temp-dir)
+        now (java.time.Instant/now)]
+    (try
+      (let [dir (cached-pin! home "1111111111111111" sha-a now 40)
+            before (fs/last-modified-time dir)]
+        (playbook/record-use! {:pins [dir (str dir "-missing")]})
+        (is (pos? (compare (fs/last-modified-time dir) before))))
+      (finally (fs/delete-tree home)))))

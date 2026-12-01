@@ -239,3 +239,18 @@
                                                   {:playbooks [{:source "pb" :writable true}]} {})]
           (is (nil? argv))
           (is (str/includes? (str error) "unknown key writable")))))))
+
+(deftest every-start-stamps-last-use-on-its-git-pins
+  (with-home-and-project
+    (fn [home project]
+      (let [entry (git-playbook-repo! project)
+            config {:playbooks [entry]}
+            _ (build-outcome :exec home project config {})
+            pin-dir (str (fs/path home ".aishell" "cache" "playbooks"))
+            [dir] (for [h (fs/list-dir pin-dir) d (fs/list-dir h)] (str d))
+            old (java.nio.file.attribute.FileTime/fromMillis 0)]
+        (doseq [builder [:sandbox :exec]]
+          (testing (str "the " (name builder) " build moves the pin's last use forward")
+            (fs/set-last-modified-time dir old)
+            (is (boolean (:argv (build-outcome builder home project config {}))))
+            (is (pos? (compare (fs/last-modified-time dir) old)))))))))

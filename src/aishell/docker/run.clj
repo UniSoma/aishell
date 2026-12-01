@@ -692,9 +692,10 @@
   "Build the docker run argument vector shared by build-docker-args and
    build-docker-args-for-exec. Exits through output/error on a refused entry,
    an error in the Playbook plan, a Playbook pin it cannot fetch or a host
-   folder it cannot create. Fetches missing Playbook pins into the cache, prints
-   the Playbook plan's warnings and creates its missing host folders before
-   building, and leaves out the `mounts` entries the plan drops."
+   folder it cannot create. Fetches missing Playbook pins into the Playbook
+   cache, prints the Playbook plan's warnings, creates its missing host
+   folders and stamps the last use of its cached pins before building, and
+   leaves out the `mounts` entries the plan drops."
   [{:keys [project-dir image-tag config state git-identity skip-pre-start skip-interactive container-name tty-flags harness-volume-name unsafe-docker-args]}]
   ;; Refuse before anything below creates host config paths
   (validation/check-refused-entries! (refused-entries config) unsafe-docker-args)
@@ -704,6 +705,7 @@
             (output/error error))
         _ (run! output/warn (:warnings plan))
         _ (ensure-playbook-host-dirs! plan)
+        _ (playbook/record-use! plan)
         mounts (seq (remove (set (:dropped-mounts plan)) (:mounts config)))
         security-args (build-security-args (cfg/resolve-security-profile config))
         uid (get-uid)
