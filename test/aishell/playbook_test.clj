@@ -398,8 +398,8 @@
     (let [pb (str (fs/path project "pb"))]
       (write-skill! pb "alpha" (skill-md "alpha"))
       (is (= ["alpha"] (mapv :name (:skills (resolve-in {:playbooks [{:source "pb"}]} home project)))))
-      (testing "source and ref together are a git Playbook at that pin"
-        (let [plan (resolve-in {:playbooks [{:source "https://example.com/team/pb.git" :ref "v1"}]} home project)]
+      (testing "source and pin together are a git Playbook at that pin"
+        (let [plan (resolve-in {:playbooks [{:source "https://example.com/team/pb.git" :pin "v1"}]} home project)]
           (is (has-error? plan "https://example.com/team/pb.git" "full commit sha"))))))))
 
 (deftest a-malformed-map-entry-is-an-error-naming-the-entry
@@ -408,9 +408,10 @@
     (doseq [[entry parts]
             [[{:source "pb" :writable true} ["pb" "unknown key" "writable"]]
              [{:source "pb" :colour "red" :size 1} ["pb" "colour" "size"]]
-             [{:ref "abc"} ["source"]]
+             [{:source "pb" :ref "abc"} ["pb" "unknown key" "ref"]]
+             [{:pin "abc"} ["source"]]
              [{:source "  "} ["source"]]
-             [{:source "https://h/x.git#abc" :ref "def"} ["https://h/x.git#abc" "#"]]
+             [{:source "https://h/x.git#abc" :pin "def"} ["https://h/x.git#abc" "#"]]
              [{:source "pb" :skills "alpha"} ["pb" "skills"]]
              [{:source "pb" :skills ["alpha" 3]} ["pb" "skills"]]
              [{:source "pb" :name ""} ["pb" "name"]]
@@ -484,7 +485,7 @@
   (with-temp (fn [home project]
     (let [sha1 (apply str (repeat 40 "a")) sha2 (apply str (repeat 40 "b"))
           url "https://example.com/team/pb.git"
-          plan (resolve-in {:playbooks [{:source url :ref sha1 :name "old"} {:source url :ref sha2 :name "new"}]}
+          plan (resolve-in {:playbooks [{:source url :pin sha1 :name "old"} {:source url :pin sha2 :name "new"}]}
                            home project)]
       (is (= [] (:errors plan)))
       (is (= 2 (count (:fetch plan))))))))
@@ -559,8 +560,8 @@
           (is (not (has-warning? plan codex-alpha)))))))))
 
 (deftest global-map-entries-anchor-at-the-global-config-folder
-  (is (= [{:source "/cfg/rel"} {:source "/abs"} {:source "rel" :ref "x"}]
-         (playbook/anchor-global-entries [{:source "rel"} {:source "/abs"} {:source "rel" :ref "x"}] "/cfg"))))
+  (is (= [{:source "/cfg/rel"} {:source "/abs"} {:source "rel" :pin "x"}]
+         (playbook/anchor-global-entries [{:source "rel"} {:source "/abs"} {:source "rel" :pin "x"}] "/cfg"))))
 
 
 (defn- pin-repo!
@@ -678,7 +679,7 @@
       (let [url "https://example.com/team/pb.git"
             dirs (playbook/declared-pin-dirs
                   [{:playbooks [(str url "#" sha-a) "./folder"]}
-                   {:playbooks [{:source url :ref (str/upper-case sha-b)} "bad#v1"]}
+                   {:playbooks [{:source url :pin (str/upper-case sha-b)} "bad#v1"]}
                    nil]
                   project home)]
         (is (= 2 (count dirs)))

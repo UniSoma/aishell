@@ -6,15 +6,13 @@ type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:01.405324973Z'
-updated: '2026-11-30T23:51:52.875249946Z'
+updated: '2026-12-01T00:08:55.981317076Z'
 closed: '2026-11-30T23:45:45.341402249Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
 - settled
 acceptance:
-- title: Map form with source, ref, skills and name is accepted; unknown keys are refused
-  done: true
 - title: A filter naming a missing Skill stops the start
   done: true
 - title: Duplicate Playbook names stop the start; names default to the folder or repo basename
@@ -31,6 +29,8 @@ acceptance:
   done: true
 - title: A Playbook folder with no skills/ folder prints a warning naming the Playbook and the start continues
   done: true
+- title: 'Map form with source, pin, skills and name is accepted; unknown keys, ref among them, are refused (amended 2026-12-01T00:08Z, user approved: "1. (b)")'
+  done: true
 deps:
 - aix-01m8q4996myy
 ---
@@ -43,7 +43,7 @@ Playbooks: pinned, declared Skills for every Sandbox (aix-01m8q3rdwhj4)
 
 A user can write a `playbooks:` entry as a map, pick some of a Playbook's **Skills**, name a Playbook, and get a clear stop or warning when entries clash. Today `aishell.playbook/resolve` reads only string entries (`url#sha` or a folder path) and skips every map entry with no message; it delivers every Skill of every Playbook, checks no names, and warns about nothing.
 
-- Map form `{source, ref, skills, name}`. `source` is a git URL or a folder path; `ref` is the **Playbook pin**. `{source: X, ref: Y}` means what the string `X#Y` means, and `{source: X}` means what the string `X` means. A map key other than those four (`writable` included, which arrives in aix-01m8q49ap7bd) stops the start, naming the Playbook and the key.
+- Map form `{source, pin, skills, name}`. `source` is a git URL or a folder path; `pin` is the **Playbook pin**. `{source: X, pin: Y}` means what the string `X#Y` means, and `{source: X}` means what the string `X` means. A map key other than those four (`writable` included, which arrives in aix-01m8q49ap7bd, and `ref`, the key's earlier name) stops the start, naming the Playbook and the key (amended 2026-12-01T00:08Z, user approved: "1. (b)").
 - `skills:` lists the Skills to take from the Playbook. A name in the filter that is not a Skill folder of that Playbook stops the start, naming the Playbook and the Skill. With no filter, every Skill is taken.
 - Every Playbook has a name: `name` when given, else the basename of the folder or of the repository URL (`.git` dropped). Two Playbooks with the same name stop the start, naming both.
 - Exact duplicates after the global and project merge (same folder, or same URL and same pin) collapse into one Playbook. Their `skills:` filters union; an entry with no filter takes every Skill. The same repository at two different pins is two Playbooks.
@@ -74,7 +74,7 @@ Carried from the epic (aix-01m8q3rdwhj4) and the earlier slices:
 
 Implementation (assumed):
 
-- A map entry becomes the string it stands for before any other rule runs: with `ref`, `source#ref`; without, `source`. A map whose `source` is missing, blank or not a string, or whose `source` already holds a `#` while `ref` is given, is an error naming the entry. `{source, ref}` always means `source#ref`: no rule tells a folder from a local git URL, so a bad pair fails at the pin check or the fetch (amended 2026-11-30T23:51Z, user approved). The pin rules of the git slice then apply to `ref` unchanged. An entry that is neither a string nor a map (number, list, null) is an error, per the epic's "invalid entry".
+- A map entry becomes the string it stands for before any other rule runs: with `pin`, `source#pin`; without, `source`. A map whose `source` is missing, blank or not a string, or whose `source` already holds a `#` while `pin` is given, is an error naming the entry. `{source, pin}` always means `source#pin`: no rule tells a folder from a local git URL, so a bad pair fails at the pin check or the fetch (amended 2026-11-30T23:51Z, user approved). The pin rules of the git slice then apply to `pin` unchanged. An entry that is neither a string nor a map (number, list, null) is an error, per the epic's "invalid entry". The map key is `pin`, not `ref`; an old `ref` key is an unknown key like any other (amended 2026-12-01T00:08Z, user approved: "1. (b)").
 - `anchor-global-entries` anchors a global map entry's relative folder `source` against `~/.aishell` as it does a string entry.
 - `skills` must be a list of strings and `name` a non-blank string, else an error naming the entry. `skills: []` takes no Skills. Name characters are not checked here; aix-01m8q49ap7bd builds paths from names and checks them.
 - A filter matches Skill folder names (directories directly under `skills/`, dot-folders skipped). Only selected Skill folders get the layout checks; an unselected broken Skill does not stop the start. For an uncached git pin the filter is checked on the second `resolve`, after the fetch.
@@ -88,7 +88,7 @@ Implementation (assumed):
 - Every error and warning names the Playbook by its entry as written (a map entry by its `source`, with its `name` when given), and the Skill when one is at fault.
 - The no-`skills/` warning covers a cached git checkout as well as a local folder: both are the folder a Playbook resolves to. A missing folder stays the existing error.
 - Docs: CONFIGURATION.md's `playbooks` section changes its type to "List of strings or maps" and gains the map form, filters, names, duplicate and collision rules, and the four warnings; HARNESSES.md is not touched here. CHANGELOG gets one entry.
-- Tests: `aishell.playbook` through `resolve` with temp folders and a temp home: a map entry equals its string form; an unknown key, a non-map non-string entry, `source#` plus `ref`, and a bad `skills` value each give an error naming the entry; a filter selects and a missing filter name errors; default names for a folder, an https URL and an scp-style URL; duplicate names error naming both; exact duplicates collapse with unioned filters (nil wins); two pins of one repo with names are two Playbooks; a Skill collision errors naming both Playbooks and is resolved by a filter; each warning case listed above, including no warning for a declared `~/.agents` and none without Skills; the clash warning with a stub state enabling one Harness. `run_playbook_test.clj` sends an exact `~/.agents/skills` mount through `build-docker-args` (no `-v` for it, warning printed) and a map-entry error through `build-docker-args-for-exec` (refused). Runtime checks stub `run/host-env`; no test prints the docker argv or the environment.
+- Tests: `aishell.playbook` through `resolve` with temp folders and a temp home: a map entry equals its string form; an unknown key (`ref` among them), a non-map non-string entry, `source#` plus `pin`, and a bad `skills` value each give an error naming the entry (amended 2026-12-01T00:08Z, user approved: "1. (b)"); a filter selects and a missing filter name errors; default names for a folder, an https URL and an scp-style URL; duplicate names error naming both; exact duplicates collapse with unioned filters (nil wins); two pins of one repo with names are two Playbooks; a Skill collision errors naming both Playbooks and is resolved by a filter; each warning case listed above, including no warning for a declared `~/.agents` and none without Skills; the clash warning with a stub state enabling one Harness. `run_playbook_test.clj` sends an exact `~/.agents/skills` mount through `build-docker-args` (no `-v` for it, warning printed) and a map-entry error through `build-docker-args-for-exec` (refused). Runtime checks stub `run/host-env`; no test prints the docker argv or the environment.
 - Depth: no new module or seam. `resolve` stays the one deep function; the new rules are private helpers behind it, and the plan gains two keys its one caller reads. `:skills-path` is registry data, the registry's documented home for harness-dependent behavior. Locality: `playbook.clj` is 387 lines and holds one concept, Playbooks; this slice keeps it under 1000. The state argument is input data, not a mode flag.
 - No door sweep: the slice adds no access or ingress rule. Its refusals are validation of the user's own config, which the epic treats as trusted (story 52), and no new value builds a host path, cache path or git argv: a map entry is rewritten to the string form, whose pin and path rules the earlier slices already swept; `skills` names only select among existing folders; `name` is compared, not used in a path.
 - No third-party workaround and no bound on a derived quantity.

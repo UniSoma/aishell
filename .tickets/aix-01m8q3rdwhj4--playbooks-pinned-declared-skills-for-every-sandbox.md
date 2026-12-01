@@ -6,7 +6,7 @@ type: epic
 priority: 2
 mode: afk
 created: '2026-11-30T20:53:48.049339715Z'
-updated: '2026-11-30T23:51:53.018662507Z'
+updated: '2026-12-01T00:09:04.353473205Z'
 tags:
 - ready-for-agent
 acceptance:
@@ -34,7 +34,7 @@ See ADR 0014 for why pins are shas only and why aishell owns `~/.agents/skills`.
 2. As a project maintainer, I want each git Playbook held at a full commit sha, so that the Skills a project gets never change unless someone edits the config.
 3. As a project maintainer, I want tags, branches and short shas refused as pins, with an error saying a full sha is needed, so that drift cannot creep in.
 4. As a project maintainer, I want to write a Playbook as a short string (`url#sha` or a path), so that the common case is one line.
-5. As a project maintainer, I want a map form (`source`, `ref`, `skills`, `writable`, `name`), so that I can select Skills, make a folder writable, or name a Playbook.
+5. As a project maintainer, I want a map form (`source`, `pin`, `skills`, `writable`, `name`), so that I can select Skills, make a folder writable, or name a Playbook (amended 2026-12-01T00:08Z, user approved: "1. (b)").
 6. As a project maintainer, I want a `skills:` filter to pick only some Skills from a Playbook, so that I don't import Skills the project doesn't want.
 7. As a project maintainer, I want a filter naming a Skill the Playbook doesn't contain to stop the start, so that a typo doesn't silently drop a Skill.
 8. As a user, I want to declare Playbooks in my global `~/.aishell/config.yaml`, so that my personal Skills follow me into every project.
@@ -94,7 +94,7 @@ See ADR 0014 for why pins are shas only and why aishell owns `~/.agents/skills`.
   - `prune-candidates`: cache contents, now, declared pins, pins mounted by running Sandboxes, `all?` → the pins to remove.
   - Recording last use of a pin at start.
 - **Config**: `playbooks` joins the known keys and the "Valid keys" message. It is a list, so it concatenates under `extends: global` and is replaced under `extends: none`. Validation of entry shape (string or map, allowed map keys, full 40-hex sha for git, `writable` only on folders) happens at config validation; dedupe and name and Skill collisions happen in `resolve` after the merge.
-- **Entry forms**: string `url#sha` (git) or a path with no `#` (folder); map `{source, ref, skills, writable, name}`. scp-style git URLs (`git@host:path`) are supported, which is why `#` and not `:` separates the pin.
+- **Entry forms**: string `url#sha` (git) or a path with no `#` (folder); map `{source, pin, skills, writable, name}` (amended 2026-12-01T00:08Z, user approved: "1. (b)"). scp-style git URLs (`git@host:path`) are supported, which is why `#` and not `:` separates the pin.
 - **Dedupe**: exact duplicates (same source and same pin or path) merge; their `skills:` filters union, where no filter means all; writable wins over read-only.
 - **Cache**: `~/.aishell/cache/playbooks/<url-hash>/<sha>/`, one immutable checkout per pin, populated only on the host.
 - **Delivery (docker run)**: when the plan has any Skills, `build-docker-args` adds a container-only, Sandbox-user-writable folder at `~/.agents/skills` (hiding any host-mounted `~/.agents/skills`; nothing else of a host `~/.agents` mount is affected), one mount per selected Skill inside it (read-only unless writable), the writable `skills/` mounts at `/aishell/playbooks/<name>/skills/`, the `AISHELL_PLAYBOOKS_WRITABLE` env var, and an env var naming the Claude `--add-dir` folder, which the entrypoint creates with its `.claude/skills` symlink to `~/.agents/skills`. When a `mounts` entry binds a host folder that covers `~/.agents/skills` but lacks it, aishell first creates the missing folders on the host, owned by the user (ADR 0014). With no Playbooks the argv is byte-identical to today's.
@@ -144,3 +144,7 @@ See ADR 0014 for why pins are shas only and why aishell owns `~/.agents/skills`.
 **2026-11-30T23:51:53.018662507Z**
 
 2026-11-30T23:51Z: the user chose to rename the map key ref to pin ("1. (b)"); done in a follow-up commit after aix-01m8q49bph3x lands.
+
+**2026-12-01T00:09:04.353473205Z**
+
+2026-12-01: the Playbook map entry key ref is renamed to pin in code, tests, CONFIGURATION.md, CHANGELOG, story 5, Entry forms and aix-01m8q49a95e8; an old ref key is an unknown-key error, no alias. The CLI argument of aishell playbooks pin <url> <ref> is unchanged.

@@ -40,7 +40,7 @@
   "Read each relative folder entry of the global config's `playbooks`
    against `config-dir` (~/.aishell), so it keeps its meaning after the merge
    with a project config, whose relative entries `resolve` reads against the
-   project folder. A map entry without a ref has its source read the same
+   project folder. A map entry without a pin has its source read the same
    way. An entry that is absolute once ~ and variables are expanded, and any
    entry that is not a folder entry, is left as written."
   [entries config-dir]
@@ -51,7 +51,7 @@
                    entry))]
     (if (sequential? entries)
       (mapv (fn [entry]
-              (if (and (map? entry) (not (contains? entry :ref)))
+              (if (and (map? entry) (not (contains? entry :pin)))
                 (update entry :source anchor)
                 (anchor entry)))
             entries)
@@ -209,7 +209,7 @@
 
 (def ^:private map-keys
   "The keys a map entry may carry."
-  #{:source :ref :skills :name})
+  #{:source :pin :skills :name})
 
 (defn- entry-label
   "How errors and warnings name the Playbook of `entry`: a string entry as
@@ -223,12 +223,12 @@
 (defn- entry-spec
   "Either {:spec string :filter names-or-nil :name name-or-nil} for a
    Playbook entry, or {:error msg}. A map entry becomes the string it stands
-   for: source#ref with a ref, else source."
+   for: source#pin with a pin, else source."
   [entry]
   (if (string? entry)
     {:spec entry}
     (let [label (entry-label entry)
-          {:keys [source ref skills name]} entry
+          {:keys [source pin skills name]} entry
           unknown (when (map? entry) (sort (map clojure.core/name (remove map-keys (keys entry)))))]
       (cond
         (not (map? entry))
@@ -236,13 +236,13 @@
 
         (seq unknown)
         {:error (str "Playbook " label ": unknown key " (str/join ", " unknown)
-                     "; a map entry takes source, ref, skills and name")}
+                     "; a map entry takes source, pin, skills and name")}
 
         (or (not (string? source)) (str/blank? source))
         {:error (str "Playbook entry " (pr-str entry) ": source must be a non-blank string")}
 
-        (and (some? ref) (str/includes? source "#"))
-        {:error (str "Playbook " label ": source holds a # and ref is given; write the pin in one of them")}
+        (and (some? pin) (str/includes? source "#"))
+        {:error (str "Playbook " label ": source holds a # and pin is given; write the pin in one of them")}
 
         (and (some? skills) (not (and (sequential? skills) (every? string? skills))))
         {:error (str "Playbook " label ": skills must be a list of Skill names")}
@@ -251,7 +251,7 @@
         {:error (str "Playbook " label ": name must be a non-blank string")}
 
         :else
-        {:spec (if (some? ref) (str source "#" ref) source)
+        {:spec (if (some? pin) (str source "#" pin) source)
          :filter (some-> skills vec)
          :name name}))))
 
@@ -391,7 +391,7 @@
      :pins            the Playbook cache folders of the cached git
                       Playbooks, each once, for `record-use!`
 
-   A map entry {source, ref, skills, name} means the string source#ref (or
+   A map entry {source, pin, skills, name} means the string source#pin (or
    source). Entries for the same Playbook (one folder, or one URL at one pin)
    collapse into one, their skills filters unioned. With no Skills,
    :dropped-mounts and :host-dirs are empty and only the no skills/ warning

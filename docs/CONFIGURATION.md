@@ -1187,7 +1187,7 @@ claude_shared_paths:
 
 - `<url>#<sha>` is a git Playbook. The URL is everything before the last `#` and can be anything git accepts, such as `https://github.com/team/playbook.git` or `git@github.com:team/playbook.git`. The part after `#` is the **Playbook pin**: the full 40-character commit sha. A tag, a branch or a short sha is refused, because those can move; put the human label in a YAML comment.
 - Any other entry is a path to a local folder. In the project config a relative path is read against the project folder; in the global config, against `~/.aishell/`. `~` expands to your home folder.
-- A map entry takes the keys `source`, `ref`, `skills` and `name`, and no others. `source` with `ref` means the same as the string `<source>#<ref>`, so `ref` is the full commit sha; `source` alone means the same as the string `<source>`. `skills` lists the Skills to take from the Playbook; without it, every Skill is taken. `name` names the Playbook; without it, the name is the folder's basename or the repository's (`playbook` for `git@github.com:team/playbook.git`).
+- A map entry takes the keys `source`, `pin`, `skills` and `name`, and no others. `source` with `pin` means the same as the string `<source>#<pin>`, so `pin` is the full commit sha; `source` alone means the same as the string `<source>`. `skills` lists the Skills to take from the Playbook; without it, every Skill is taken. `name` names the Playbook; without it, the name is the folder's basename or the repository's (`playbook` for `git@github.com:team/playbook.git`).
 
 **Names and duplicates:**
 - Every Playbook needs its own name. Two Playbooks with the same name stop the start; give one a `name`. This includes one repository at two pins, which are two Playbooks.
@@ -1224,7 +1224,7 @@ playbooks:
   - ./playbooks/team          # relative to the project folder
   - ~/my-skills               # a folder in your home
   - source: https://github.com/acme/skills.git
-    ref: 9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b  # v2.0.0
+    pin: 9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b  # v2.0.0
     skills: [review-sql]      # only this Skill
     name: acme
 ```
@@ -1240,7 +1240,7 @@ playbooks:
 **What the Sandbox gets:** When the Playbooks hold at least one Skill, aishell mounts a container-only folder at `~/.agents/skills` with one read-only mount per Skill inside it. Edits you make to a Skill on the host show up in the Sandbox at once; a new Skill folder shows up on the next start. Claude Code, which does not read `~/.agents/skills`, sees the same Skills through an extra folder passed with `--add-dir`, in both `aishell claude` and the `claude` shell alias. See [HARNESSES.md](HARNESSES.md#playbook-skills) for how each Harness finds them.
 
 **Errors stop the start:**
-- an entry that is not a string or a map, a map with a key other than `source`, `ref`, `skills` and `name`, a map with no `source` or a blank one, a map whose `source` holds a `#` while `ref` is also given, a `skills` value that is not a list of names, or a blank `name`, naming the entry;
+- an entry that is not a string or a map, a map with a key other than `source`, `pin`, `skills` and `name`, a map with no `source` or a blank one, a map whose `source` holds a `#` while `pin` is also given, a `skills` value that is not a list of names, or a blank `name`, naming the entry;
 - a `skills` list naming a Skill the Playbook does not have, naming the Playbook and the Skill;
 - two Playbooks with the same name, or one Playbook given two different names, naming both;
 - two Playbooks providing a Skill with the same name, naming both and the Skill;
