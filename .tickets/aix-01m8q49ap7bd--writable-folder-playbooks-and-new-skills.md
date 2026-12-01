@@ -1,16 +1,15 @@
 ---
 id: aix-01m8q49ap7bd
 title: Writable folder Playbooks and new Skills
-status: open
+status: in_progress
 type: task
 priority: 2
 mode: afk
 created: '2026-11-30T21:03:01.822572628Z'
-updated: '2026-12-01T00:13:02.354996268Z'
+updated: '2026-12-01T00:22:59.492915946Z'
 parent: aix-01m8q3rdwhj4
 tags:
 - ready-for-agent
-- settled
 acceptance:
 - title: 'writable: true mounts each Skill read-write; on a git Playbook it is refused'
   done: false
@@ -33,6 +32,8 @@ deps:
 Playbooks: pinned, declared Skills for every Sandbox (aix-01m8q3rdwhj4)
 
 ## Description
+
+
 
 A user marks a folder Playbook writable so agents can edit its **Skills** and create new ones from inside the **Sandbox**; the motivating case is declaring host `~/.agents` as a global writable Playbook. Today a map entry with `writable` is refused as an unknown key, every Skill is mounted read-only inside the container-only `~/.agents/skills`, and Docker leaves `~/.agents` owned by root when no bind covers it.
 
@@ -68,3 +69,22 @@ Implementation (assumed):
 - Depth: no new public function. `resolve`'s plan gains three keys, each one rule `aishell.playbook` already owns (writability, the mounts it implies, which folders `~/.agents` covering leaves root-owned); `aishell.docker.run` only renders them, as it renders `:skills` today. The bind-coverage reading stays in one place (`covering-binds`).
 - Door sweep. Rule: a git Playbook is never mounted writable, so the **Playbook cache** stays an exact copy of the pin. Doors to the same asset: (1) a map entry with `pin` and `writable: true` — inside, refused-case test; (2) a map entry whose `source` holds `#` with `writable: true` — inside, refused-case test; (3) a global config map entry, anchored by `anchor-global-entries` (anchoring skips sources with `#`, so it reaches the same check) — inside, covered by (1)/(2) through `resolve`; (4) duplicates collapsing — writable is ORed only among entries that each passed the check, and git entries never carry `:writable`; (5) a folder entry, or a `mounts` entry, that points into `~/.aishell/cache/playbooks/` — out: the user names that folder outright, and the epic's Trust decision ("declaring one means trusting it") leaves the user's own config unchecked. Not an ingress rule or a fault fix, so no variant search. The fix reads only the merged config. Cost: one mount per writable Playbook, bounded by the config. Design fields: (1) trusts the merged config, per the epic's Trust decision; (2) the boundary is the host folder entering the Sandbox through a bind mount; (3) the check lives in `playbook-of`, inside `resolve`, before any mount is built; (4) mechanism: `:writable` is set only on the folder branch of `playbook-of`, so a git Skill is rendered `:ro` even if the check were bypassed.
 - No third-party workaround; no bound on a derived quantity.
+
+Open (yours), found while landing on 2026-12-01 by the cold skeptic. The door sweep missed this door, so the ticket is unsettled until the user picks:
+
+- OPEN: a symlink that an agent makes inside a writable Playbook's `skills/` (a host folder) is followed by the layout check at the next start. Its target, such as a Skill of a cached git pin, of another Playbook or of a Harness's own host skills folder, is then mounted read-write, which breaks the rule that a git Playbook is never mounted writable. Options: (a) mount such a Skill read-only, with `:writable` only when the Skill's real path lies inside its own Playbook's real `skills/` folder, so links keep working; (b) refuse the start, naming the Skill, as `contained-skills` does for git Playbooks; (c) refuse only when the target lies inside the Playbook cache. Recommended: (a). It closes the whole class (no write outside the declared folder), keeps links made on the host working, and adds no new error. Refused-case test: a link in a writable `skills/` to a Skill of a cached pin is mounted `:ro`.
+
+
+## Notes
+
+**2026-12-01T00:16:51.944034361Z**
+
+Proposed amendment (land, 2026-12-01): the Decision line 'No writable Playbook gives the argv of today' cannot hold beside the :owned-dirs Decision and the sixth criterion: AISHELL_PLAYBOOK_OWNED_DIRS goes in whenever the plan has Skills, writable or not, so ~/.agents/skills (and an uncovered ~/.agents) is owned by the Sandbox user. The line should read: with no writable Playbook there is no writable mount and no AISHELL_PLAYBOOKS_WRITABLE; with no Playbook Skills the argv is that of today. The code keeps to the :owned-dirs Decision.
+
+**2026-12-01T00:22:59.095401762Z**
+
+Set aside (land, 2026-12-01): the work is saved in wip/land/land-aix-01m8q49ap7bd.patch (apply with git apply on 5c689cf or later). Every acceptance criterion passed its focused tests and the full suite was green (402 tests), but the cold skeptic found a door the sweep missed: a symlink an agent makes in a writable skills/ gets its target mounted read-write at the next start. The fix picks between designs, so it is written under Decisions as an open decision. A second question for the user: Playbook names reach /aishell/playbooks/<name>/skills unchecked, so a name holding / or : (or . or ..) escapes the root, collides (a and a/) or breaks -v and the :-joined AISHELL_PLAYBOOKS_WRITABLE; the Decision 'adds no new name rule' rests on names being like Skill folder names, which cannot hold /. Options: refuse such names for a writable Playbook (recommended), or keep the Decision. Proposed CONTEXT.md draft: wip/land/land-aix-01m8q49ap7bd-CONTEXT.md.draft.
+
+**2026-12-01T00:22:59.492915946Z**
+
+amendment stop on: writable: true mounts each Skill read-write; on a git Playbook it is refused
