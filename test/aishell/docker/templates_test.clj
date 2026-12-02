@@ -68,9 +68,13 @@
   (let [home (str (fs/create-temp-dir))
         skills (fs/path home ".agents" "skills")
         id (fn [flag] (str/trim (:out (p/shell {:out :string} "id" flag))))
+        ;; :env, not :extra-env: inside an aishell Sandbox the parent process
+        ;; carries AISHELL_PLAYBOOK_LINKS, and the block must see only the
+        ;; value each case gives it.
+        base-env (dissoc (into {} (System/getenv)) "AISHELL_PLAYBOOK_LINKS")
         run-block! (fn [env]
                      (p/shell {:out :string :err :string
-                               :extra-env (merge {"HOME" home "USER_ID" (id "-u") "GROUP_ID" (id "-g")} env)}
+                               :env (merge base-env {"HOME" home "USER_ID" (id "-u") "GROUP_ID" (id "-g")} env)}
                               "bash" "-euc" (playbook-links-block)))]
     (try
       (fs/create-dirs skills)
