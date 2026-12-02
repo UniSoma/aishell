@@ -6,7 +6,7 @@ type: bug
 priority: 1
 mode: afk
 created: '2026-12-02T10:30:45.609668422Z'
-updated: '2026-12-02T11:43:10.385823723Z'
+updated: '2026-12-02T11:53:08.530539225Z'
 closed: '2026-12-02T11:43:10.385823723Z'
 tags:
 - settled
@@ -95,3 +95,7 @@ Proposed amendment (from the land review): the refusal prints the value with pr-
 **2026-12-02T11:43:10.385823723Z**
 
 A number, boolean or map in mounts, ports, pi_packages, claude_shared_paths, playbooks, docker_args, detection.allowlist, a harness_args Harness or env (where a map stays valid) now stops the load with an error naming the key, the file and the value, before any merge or reader sees it; an integer ports value or entry also gets the quote-the-mapping hint. Docs (CONFIGURATION ports notes, TROUBLESHOOTING port step) and a CHANGELOG Fixed entry updated.
+
+**2026-12-02T11:53:08.530539225Z**
+
+Amended by the user at 2026-12-02T11:48Z (answer "1. agree" to the proposed amendment of 11:39): the load refusal prints the offending value as the YAML the user wrote, flow style ({a: b}), not with pr-str (#ordered/map ([:a "b"])). The assumed Decision "Message wording: ... got <pr-str value>" is superseded; the change lands with aix-01m8v9kw9gvp.
