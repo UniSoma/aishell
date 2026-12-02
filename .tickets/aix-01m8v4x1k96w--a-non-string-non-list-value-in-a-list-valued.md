@@ -6,7 +6,7 @@ type: bug
 priority: 1
 mode: afk
 created: '2026-12-02T10:30:45.609668422Z'
-updated: '2026-12-02T10:30:45.609668422Z'
+updated: '2026-12-02T11:32:05.996353287Z'
 ---
 
 ## Description
@@ -30,3 +30,14 @@ The playbooks, claude_shared_paths and pi_packages validators warn "must be a li
 
 Settled earlier by the user (aix-01m8v3xbc2m9): a string is one entry in every list-valued key, never split on spaces; `docker_args` keeps splitting a string on whitespace.
 
+## Notes
+
+**2026-12-02T11:32:05.996353287Z**
+
+Decisions approved by the user at 2026-12-02T11:31Z (answer "1. B 2. yes 3. yes" to the three open decisions from the failed refine --auto):
+
+1. Option B: a number, boolean or map in a list-valued key is refused at load with an error naming the key, the file and the value, e.g. `ports in <path> must be a string or a list of strings, got 1342`. An env map stays valid.
+2. Yes: for an integer in `ports` (top-level or as an entry) the error adds: an unquoted 22:22 is read as the number 1342; quote the mapping: "22:22".
+3. Yes: the rule covers every list-valued key, including `harness_args.<harness>` and `docker_args` (docker_args keeps splitting a string on spaces). Nested lists stay with the existing entry checks.
+
+Settled earlier: a string is one entry, never split on spaces.
