@@ -23,6 +23,13 @@
     (is (str/includes? templates/entrypoint-script "WORKAROUND(bbin-gensym-tmp)"))))
 
 
+(defn- env-without-sandbox-vars
+  "The process env minus the variables an aishell Sandbox sets for the
+   entrypoint. Inside a Sandbox the test process inherits them, so a block run
+   with :extra-env would act on the real /aishell paths they name."
+  []
+  (apply dissoc (into {} (System/getenv)) ["AISHELL_CLAUDE_ADD_DIR" "AISHELL_PLAYBOOK_LINKS"]))
+
 (defn- claude-add-dir-block
   "The entrypoint's AISHELL_CLAUDE_ADD_DIR block, from its if to its fi."
   []
@@ -36,9 +43,10 @@
         add-dir (str (fs/path home "claude-playbooks"))
         id (fn [flag] (str/trim (:out (p/shell {:out :string} "id" flag))))
         run-block! (fn [env]
-               (p/shell {:out :string :err :string
-                         :extra-env (merge {"HOME" home "USER_ID" (id "-u") "GROUP_ID" (id "-g")} env)}
-                        "bash" "-euc" (claude-add-dir-block)))]
+                     (p/shell {:out :string :err :string
+                               :env (merge (env-without-sandbox-vars)
+                                           {"HOME" home "USER_ID" (id "-u") "GROUP_ID" (id "-g")} env)}
+                              "bash" "-euc" (claude-add-dir-block)))]
     (try
       (fs/create-dirs (fs/path home ".agents" "skills"))
       (testing "with the env var set, the folder's .claude/skills links to ~/.agents/skills"
@@ -68,13 +76,9 @@
   (let [home (str (fs/create-temp-dir))
         skills (fs/path home ".agents" "skills")
         id (fn [flag] (str/trim (:out (p/shell {:out :string} "id" flag))))
-        ;; :env, not :extra-env: inside an aishell Sandbox the parent process
-        ;; carries AISHELL_PLAYBOOK_LINKS, and the block must see only the
-        ;; value each case gives it.
-        base-env (dissoc (into {} (System/getenv)) "AISHELL_PLAYBOOK_LINKS")
         run-block! (fn [env]
                      (p/shell {:out :string :err :string
-                               :env (merge base-env {"HOME" home "USER_ID" (id "-u") "GROUP_ID" (id "-g")} env)}
+                               :env (merge (env-without-sandbox-vars) {"HOME" home "USER_ID" (id "-u") "GROUP_ID" (id "-g")} env)}
                               "bash" "-euc" (playbook-links-block)))]
     (try
       (fs/create-dirs skills)
