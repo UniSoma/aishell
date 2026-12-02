@@ -387,27 +387,66 @@
       (map? (:harness_args config))
       (update :harness_args normalize-harness-args))))
 
+(def unquoted-port-hint
+  "Appended to an error about an integer port mapping. YAML 1.1 reads an
+   unquoted HOST:CONTAINER such as 22:22 as an integer."
+  "an unquoted 22:22 is read as the number 1342; quote the mapping: \"22:22\"")
+
+(defn- list-value-errors
+  "Return one message for each list-valued key in the parsed config at path
+   whose value is neither a string, a list nor null (nor a map, for env)."
+  [parsed path]
+  (let [harness-args (when (map? parsed) (:harness_args parsed))
+        detection (when (map? parsed) (:detection parsed))
+        entries (concat
+                 (when (map? parsed)
+                   (for [k (conj string-entry-keys :docker_args)
+                         :when (contains? parsed k)]
+                     [(name k) k (get parsed k)]))
+                 (when (and (map? detection) (contains? detection :allowlist))
+                   [["detection.allowlist" :allowlist (:allowlist detection)]])
+                 (when (map? harness-args)
+                   (for [[h v] harness-args]
+                     [(str "harness_args." (if (keyword? h) (subs (str h) 1) h)) :harness_args v])))]
+    (for [[label k v] entries
+          :when (not (or (nil? v) (string? v) (sequential? v) (and (= k :env) (map? v))))]
+      (str label " in " path " must be "
+           (case k
+             :env "a map, a string or a list of strings"
+             :allowlist "a list of allowlist entries"
+             "a string or a list of strings")
+           ", got " (pr-str v)
+           (when (and (= k :ports) (integer? v))
+             (str " (" unquoted-port-hint ")"))))))
+
 (defn load-yaml-config
   "Load and parse the YAML config at path, with list-valued keys normalized.
-   Returns nil when path does not exist; exits on invalid YAML."
+   Returns nil when path does not exist; exits on invalid YAML and on a
+   list-valued key holding a number, a boolean or a map (a map is valid for
+   env)."
   [path]
   (when (fs/exists? path)
-    (try
-      (let [parsed (-> (slurp path)
-                       yaml/parse-string
-                       normalize-config-lists
-                       (validate-config path))
-            ;; Global config: relative playbooks anchor at ~/.aishell.
-            ;; Project and Local config: global-only keys are dropped.
-            parsed (if (= path (global-config-path))
-                     (cond-> parsed
-                       (contains? parsed :playbooks) (update :playbooks playbook/anchor-global-entries (util/config-dir)))
-                     (dissoc parsed :pi_packages :update_check))]
-        (cond-> parsed
-          (contains? parsed :pre_start) (update :pre_start normalize-pre-start)
-          (contains? parsed :docker_args) (update :docker_args normalize-docker-args)))
-      (catch Exception e
-        (output/error (str "Invalid YAML in " path ": " (.getMessage e)))))))
+    (let [parsed (try
+                   (yaml/parse-string (slurp path))
+                   (catch Exception e
+                     (output/error (str "Invalid YAML in " path ": " (.getMessage e)))))]
+      (when-let [errors (seq (list-value-errors parsed path))]
+        (output/error (cstr/join "\n" errors)))
+      (try
+        (let [parsed (-> parsed
+                         normalize-config-lists
+                         (validate-config path))
+              ;; Global config: relative playbooks anchor at ~/.aishell.
+              ;; Project and Local config: global-only keys are dropped.
+              parsed (if (= path (global-config-path))
+                       (cond-> parsed
+                         (contains? parsed :playbooks) (update :playbooks playbook/anchor-global-entries (util/config-dir)))
+                       (dissoc parsed :pi_packages :update_check))]
+          (cond-> parsed
+            (contains? parsed :pre_start) (update :pre_start normalize-pre-start)
+            (contains? parsed :docker_args) (update :docker_args normalize-docker-args)))
+        (catch Exception e
+          (output/error (str "Invalid YAML in " path ": " (.getMessage e))))))))
 
 (defn- load-local-config
   "Load the Local config at path, or nil when it does not exist. It loads as a

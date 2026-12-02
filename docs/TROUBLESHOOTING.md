@@ -1010,6 +1010,7 @@ aishell restores the terminal itself on both the attach and the run paths. On ol
 2. **Verify format:**
    - `"HOST_PORT:CONTAINER_PORT"`
    - Both must be strings (quoted)
+   - An unquoted `22:22` is read as the number 1342. As the `ports` value it stops aishell with `ports in <file> must be a string or a list of strings, got 1342`; as a list item it stops the launch with `Invalid port mapping: 1342`. Both errors say to quote the mapping
    - Multiple ports as list items
 
 3. **Check port is listening in container:**

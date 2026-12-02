@@ -563,6 +563,7 @@ ports:
 - `127.0.0.1` restricts the binding to localhost (more secure)
 - `0.0.0.0` exposes the port on all network interfaces
 - The host port must be free; Docker errors if it is already in use
+- Quote each mapping. YAML reads an unquoted `22:22` as the number 1342, and aishell stops with an error asking you to quote it
 
 **Environment variables:** An entry can take parts of its value from environment variables, so a project can commit a mapping whose host port each developer can override:
 

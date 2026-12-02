@@ -454,11 +454,7 @@
   (doseq [k [:playbooks :claude_shared_paths]]
     (testing k
       (let [[_ warnings] (load-layered nil (str (name k) ": /p\n") nil)]
-        (is (not (str/includes? warnings "must be a list"))))
-      (let [[_ warnings] (load-layered nil (str (name k) ":\n  source: /p\n") nil)]
-        (is (str/includes? warnings "must be a list")))))
-  (testing "a map pi_packages in the global config still warns"
-    (is (str/includes? (second (load-layered "pi_packages:\n  a: b\n" nil nil)) "must be a list"))))
+        (is (not (str/includes? warnings "must be a list")))))))
 
 (deftest a-blank-string-list-key-loads-as-no-value
   (doseq [[label yaml path] [["ports" "ports: \"  \"\n" [:ports]]
@@ -472,3 +468,114 @@
         (is (not (str/includes? warnings "must be a list"))))))
   (testing "pi_packages"
     (is (nil? (:pi_packages (first (load-layered "pi_packages: \"\"\npre_start: echo g\n" nil nil)))))))
+
+
+;; A value that is neither a string nor a list in a list-valued key
+
+(defn- load-refusal
+  "The stderr of load-config over the three layers under .aishell when it
+   exits, else nil. f receives the layer paths and returns [global project
+   local] yaml."
+  [f]
+  (let [home (str (fs/create-temp-dir))
+        project (str (fs/create-temp-dir))
+        paths {:global (str (fs/path home ".aishell" "config.yaml"))
+               :project (str (fs/path project ".aishell" "config.yaml"))
+               :local (str (fs/path project ".aishell" "config.local.yaml"))}
+        [g p l] (f paths)]
+    (try
+      (fs/create-dirs (fs/path home ".aishell"))
+      (fs/create-dirs (fs/path project ".aishell"))
+      (when g (spit (:global paths) g))
+      (when p (spit (:project paths) p))
+      (when l (spit (:local paths) l))
+      (let [err (java.io.StringWriter.)]
+        (binding [*err* err]
+          (with-redefs [util/get-home (constantly home)
+                        output/exit! (fn [_] (throw (ex-info "exit" {})))]
+            (try
+              (config/load-config project)
+              nil
+              (catch clojure.lang.ExceptionInfo _
+                (str err))))))
+      (finally
+        (fs/delete-tree home)
+        (fs/delete-tree project)))))
+
+(def ^:private list-valued-keys
+  "[label yaml-fn valid-list-yaml] for each list-valued key but env, where a
+   map is also valid; yaml-fn writes
+   the key with the given YAML value."
+  (let [top (fn [k] (fn [v] (str (name k) ": " v "\n")))]
+    [["mounts" (top :mounts) "[/x]"]
+     ["ports" (top :ports) "[\"1:1\"]"]
+     ["pi_packages" (top :pi_packages) "[npm:x]"]
+     ["claude_shared_paths" (top :claude_shared_paths) "[x]"]
+     ["playbooks" (top :playbooks) "[/x]"]
+     ["docker_args" (top :docker_args) "[--init]"]
+     ["detection.allowlist" (fn [v] (str "detection:\n  allowlist: " v "\n")) "[{path: x, reason: r}]"]
+     ["harness_args.claude" (fn [v] (str "harness_args:\n  claude: " v "\n")) "[--x]"]]))
+
+(def ^:private non-list-values
+  "[yaml-value shown-as] for values that are neither a string nor a list."
+  [["8080" "8080"] ["22:22" "1342"] ["1.5" "1.5"] ["true" "true"] ["{a: b}" "#ordered/map ([:a \"b\"])"]])
+
+(deftest a-non-list-value-in-a-list-valued-key-stops-the-load-in-every-layer
+  (doseq [[label yaml-fn list-yaml] list-valued-keys
+          [v shown] non-list-values
+          [layer place] [[:global [:v nil nil]] [:project [nil :v nil]] [:local [nil nil :v]]
+                         [:project [:list :v nil]] [:global [:v :list nil]] [:local [nil :list :v]]]]
+    (testing (str label " " v " " layer " " place)
+      (let [err (load-refusal
+                 (fn [_] (mapv #(case % :v (yaml-fn v) :list (yaml-fn list-yaml) nil) place)))]
+        (is (some? err))
+        (is (str/includes? (str err) (str " " shown)))
+        (is (str/includes? (str err) (str label " in ")))
+        (is (not (str/includes? (str err) "Invalid YAML")))))))
+
+(deftest a-non-list-value-error-names-the-key-the-file-and-the-value
+  (let [expected (atom nil)
+        err (load-refusal (fn [paths]
+                            (reset! expected (str "ports in " (:project paths)
+                                                  " must be a string or a list of strings, got 1342"))
+                            [nil "ports: 22:22\n" nil]))]
+    (is (str/includes? (str err) @expected))))
+
+(deftest a-number-or-boolean-env-stops-the-load
+  (doseq [[v shown] [["8080" "8080"] ["true" "true"] ["1.5" "1.5"]]
+          place [[:v nil nil] [nil :v nil] [nil nil :v] [nil "env: [A=1]\n" :v]
+                 ["env: [A=1]\n" :v nil] [:v "env: [A=1]\n" nil]]]
+    (testing (str v " " place)
+      (let [err (load-refusal (fn [_] (mapv #(if (= :v %) (str "env: " v "\n") %) place)))]
+        (is (str/includes? (str err) "env in "))
+        (is (not (str/includes? (str err) "Invalid YAML")))
+        (is (str/includes? (str err) (str "got " shown)))))))
+
+(deftest an-env-map-still-loads-and-merges
+  (is (= {:A "1" :B "2"} (:env (first (load-layered "env:\n  A: \"1\"\n" nil "env:\n  B: \"2\"\n"))))))
+
+(deftest an-integer-ports-value-error-says-to-quote-the-mapping
+  (doseq [v ["22:22" "8080"]]
+    (testing v
+      (let [err (load-refusal (fn [_] [nil (str "ports: " v "\n") nil]))]
+        (is (str/includes? (str err) "an unquoted 22:22 is read as the number 1342; quote the mapping: \"22:22\""))))))
+
+(deftest only-an-integer-ports-value-gets-the-port-hint
+  (is (not (str/includes? (str (load-refusal (fn [_] [nil "ports: true\n" nil]))) "unquoted")))
+  (is (not (str/includes? (str (load-refusal (fn [_] [nil "mounts: 8080\n" nil]))) "unquoted"))))
+
+(deftest a-string-list-or-null-still-loads-in-every-list-valued-key
+  (doseq [[label yaml-fn list-yaml] (conj list-valued-keys ["env" #(str "env: " % "\n") "[A=1]"])
+          v ["/p" list-yaml "null"]]
+    (testing (str label " " v)
+      (is (nil? (load-refusal (fn [_] ["pre_start: echo g\n" (yaml-fn v) nil])))))))
+
+(deftest docker-args-still-splits-a-string-on-whitespace
+  (is (= ["--init" "--rm"] (:docker_args (first (load-layered nil "docker_args: \"--init --rm\"\n" nil))))))
+
+(deftest a-numeric-harness-args-key-error-names-the-file-and-the-key
+  (let [path (atom nil)
+        err (load-refusal (fn [paths] (reset! path (:project paths)) [nil "harness_args:\n  1: [x]\n" nil]))]
+    (is (str/includes? (str err) @path)))
+  (is (str/includes? (str (load-refusal (fn [_] [nil "harness_args:\n  1: 5\n" nil])))
+                     "harness_args.1 in ")))

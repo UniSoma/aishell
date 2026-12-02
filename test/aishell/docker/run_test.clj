@@ -648,6 +648,15 @@
       (is (not (str/includes? error "(from"))))))
 
 
+(deftest an-integer-ports-entry-error-says-to-quote-the-mapping
+  (let [{:keys [error]} (ports-outcome [1342] {})]
+    (is (str/includes? error "Invalid port mapping: 1342"))
+    (is (str/includes? error "an unquoted 22:22 is read as the number 1342; quote the mapping: \"22:22\""))))
+
+(deftest a-string-ports-entry-error-has-no-quote-hint
+  (is (not (str/includes? (:error (ports-outcome ["1342"] {})) "unquoted"))))
+
+
 ;; Resource caps (resources.memory, resources.cpus)
 
 (defn- resources-outcome

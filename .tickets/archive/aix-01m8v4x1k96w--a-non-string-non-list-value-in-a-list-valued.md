@@ -1,27 +1,28 @@
 ---
 id: aix-01m8v4x1k96w
 title: A non-string, non-list value in a list-valued config key crashes the merge
-status: open
+status: closed
 type: bug
 priority: 1
 mode: afk
 created: '2026-12-02T10:30:45.609668422Z'
-updated: '2026-12-02T11:34:34.470814853Z'
+updated: '2026-12-02T11:43:10.385823723Z'
+closed: '2026-12-02T11:43:10.385823723Z'
 tags:
 - settled
 acceptance:
 - title: A number (integer, float, or the 1342 an unquoted 22:22 becomes), a boolean or a map as the value of mounts, ports, pi_packages, claude_shared_paths, playbooks, docker_args, detection.allowlist or a harness_args Harness stops the load in the Global, Project and Local config, alone or with another layer, with an error naming the key, the file and the value, such as `ports in <path> must be a string or a list of strings, got 1342`
-  done: false
+  done: true
 - title: A number or boolean as the env value stops the load the same way; an env map still loads and merges
-  done: false
+  done: true
 - title: 'An integer ports value''s error adds that an unquoted 22:22 is read as the number 1342 and says to quote the mapping: "22:22"; an integer ports entry''s "Invalid port mapping" launch error adds the same hint'
-  done: false
+  done: true
 - title: A string, a list and a null value load as before in every one of those keys; docker_args still splits a string on whitespace
-  done: false
+  done: true
 - title: The ports notes in docs/CONFIGURATION.md and the port-format step in docs/TROUBLESHOOTING.md mention the unquoted 22:22 error; CHANGELOG has a Fixed entry
-  done: false
+  done: true
 - title: Refused-case tests cover each key in each layer; bb pre-commit passes
-  done: false
+  done: true
 ---
 
 ## Description
@@ -86,3 +87,11 @@ Decisions approved by the user at 2026-12-02T11:31Z (answer "1. B 2. yes 3. yes"
 3. Yes: the rule covers every list-valued key, including `harness_args.<harness>` and `docker_args` (docker_args keeps splitting a string on spaces). Nested lists stay with the existing entry checks.
 
 Settled earlier: a string is one entry, never split on spaces.
+
+**2026-12-02T11:39:25.805976968Z**
+
+Proposed amendment (from the land review): the refusal prints the value with pr-str, as the assumed Decision says, so a map shows as #ordered/map ([:a "b"]). Printing it as flow-style YAML ({a: b}), as written in the config, would read better; that needs the Decision changed.
+
+**2026-12-02T11:43:10.385823723Z**
+
+A number, boolean or map in mounts, ports, pi_packages, claude_shared_paths, playbooks, docker_args, detection.allowlist, a harness_args Harness or env (where a map stays valid) now stops the load with an error naming the key, the file and the value, before any merge or reader sees it; an integer ports value or entry also gets the quote-the-mapping hint. Docs (CONFIGURATION ports notes, TROUBLESHOOTING port step) and a CHANGELOG Fixed entry updated.

@@ -187,7 +187,9 @@
                                     (when (not= value entry)
                                       (str "\n  (from \"" entry "\")"))
                                     "\nExpected format: HOST_PORT:CONTAINER_PORT or IP:HOST_PORT:CONTAINER_PORT"
-                                    "\nExamples: 8080:80, 127.0.0.1:8080:80, 8080:80/udp"))))))))))
+                                    "\nExamples: 8080:80, 127.0.0.1:8080:80, 8080:80/udp"
+                                    (when (integer? port)
+                                      (str "\nNote: " cfg/unquoted-port-hint))))))))))))
 
 (def ^:private memory-pattern
   "The memory sizes aishell accepts, a subset of Docker's client grammar
