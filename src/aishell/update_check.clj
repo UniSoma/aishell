@@ -54,6 +54,7 @@
 (defn- load-global-update-check-config
   "Safely load only the update_check section from global config.
    Handles update_check: false as a shorthand for disabling.
+   A null field counts as unset and takes its default.
    Returns {:enabled bool, :interval_days int}. Never throws."
   []
   (try
@@ -68,8 +69,8 @@
 
             ;; update_check: { enabled: ..., interval_days: ... }
             (map? uc)
-            {:enabled (get uc :enabled true)
-             :interval_days (get uc :interval_days default-interval-days)}
+            {:enabled (if (nil? (:enabled uc)) true (:enabled uc))
+             :interval_days (or (:interval_days uc) default-interval-days)}
 
             ;; Missing or any other value — defaults
             :else
