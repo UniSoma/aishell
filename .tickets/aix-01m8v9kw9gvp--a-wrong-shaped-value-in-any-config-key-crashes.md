@@ -6,7 +6,7 @@ type: bug
 priority: 1
 mode: afk
 created: '2026-12-02T11:53:08.144116215Z'
-updated: '2026-12-02T11:53:08.144116215Z'
+updated: '2026-12-02T13:43:43.000119331Z'
 ---
 
 ## Description
@@ -22,12 +22,12 @@ Outcomes: **crash** (uncaught exception), **misleading** (exits "Invalid YAML in
 | Key path | Wrong shape | Today | Intended |
 |---|---|---|---|
 | (document) | bare list, scalar or string as the whole file | misleading: "contains? not supported on type ..." | refused: the file must be a map of settings |
-| (document) | non-string key, e.g. \`5: x\` | misleading: "Integer cannot be cast to clojure.lang.Named" | handled as an unknown key (see decision), no crash |
+| (document) | non-string key, e.g. \`5: x\` | misleading: "Integer cannot be cast to clojure.lang.Named" | warns as an unknown key, shown as YAML, no crash |
 | (document) | empty, comment-only or \`~\` file | ok: loads as no settings | unchanged |
 | \`extends\` | any non-string (\`5\`, \`[none]\`, \`{a: b}\`) | silent: the Global config applies | refused |
-| \`extends\` | a string other than \`global\`/\`none\` (\`nonee\`) | silent: the Global config applies | open decision |
+| \`extends\` | a string other than \`global\`/\`none\` (\`nonee\`) | silent: the Global config applies | refused |
 | \`harness_args\` | string, number, boolean, list | misleading: "Character cannot be cast to Map$Entry", "Don't know how to create ISeq" | refused: must be a map of Harness names to arguments |
-| \`harness_args.<h>\` entry | null, map, nested list | silent: passed into the Harness argv (\`nil\`, map) | refused (open decision on entries) |
+| \`harness_args.<h>\` entry | null, map, nested list | silent: passed into the Harness argv (\`nil\`, map) | refused |
 | \`detection\` | string, number, boolean, list | Global or Project alone: silent (detection runs as default); Local or any merge: crash, IllegalArgumentException "contains? not supported on type: java.lang.Integer" | refused: must be a map |
 | \`detection.enabled\` | string, number, list, map | silent: any truthy value enables detection (\`enabled: "off"\` scans) | refused: must be true or false |
 | \`detection.custom_patterns\` | string, number, boolean, list of scalars or maps | misleading: "nth not supported on this type", "Don't know how to create ISeq" | refused: must be a map of glob to severity |
@@ -35,19 +35,19 @@ Outcomes: **crash** (uncaught exception), **misleading** (exits "Invalid YAML in
 | \`detection.custom_patterns.<glob>\` | number, boolean, list, null | silent: pattern skipped | refused: must be a severity string or a map |
 | \`detection.custom_patterns.<glob>\` | an unknown severity string (\`hihg\`) | silent: pattern skipped (only the map form's \`severity\` warns) | warns as the map form does |
 | \`detection.custom_patterns.<glob>.severity\` | non-string | warns "Invalid severity" | refused (shape); an unknown string keeps the warning |
-| \`detection.allowlist\` entry | string, number, null, nested list, map without \`path\` | warns "Invalid allowlist entry"/"Missing 'path'", loads | open decision on entries |
+| \`detection.allowlist\` entry | string, number, null, nested list, map without \`path\` | warns "Invalid allowlist entry"/"Missing 'path'", loads | refused |
 | \`detection.allowlist[].path\` | number, boolean, list, map | silent: used as a glob (\`glob:("a")\`) | refused: must be a string |
-| \`env\` list entry | null, map, nested list | silent: becomes a variable named \`clojure.lang.LazySeq@fe2\`, \`{:a b}\` or empty | refused (open decision on entries) |
+| \`env\` list entry | null, map, nested list | silent: becomes a variable named \`clojure.lang.LazySeq@fe2\`, \`{:a b}\` or empty | refused |
 | \`env.<VAR>\` | list, map, nested list | silent: \`-e FOO=clojure.lang.LazySeq@80\`, \`-e FOO={:a b}\` | refused: must be a string, number, boolean or null |
-| \`mounts\` entry | null, map, nested list | silent: \`-v :\`, or a source named \`{\` / \`clojure.lang.LazySeq@fe2\` | refused (open decision on entries) |
-| \`ports\` entry | null, map, nested list | late: "Invalid port mapping: clojure.lang.LazySeq@fe2" / \`{:a b}\` | refused (open decision on entries) |
-| \`docker_args\` entry | null, map, nested list | silent: \`nil\`, \`"{:a b}"\`, \`"clojure.lang.LazySeq@fe2"\` passed to docker run | refused (open decision on entries) |
-| \`claude_shared_paths\` entry | null | warns, then crash at launch: NullPointerException in \`user-share-entries\` | refused (open decision on entries) |
-| \`claude_shared_paths\` entry | number, map, nested list | warns "Invalid claude_shared_paths entry", loads | open decision on entries |
-| \`pi_packages\` entry | number, map, nested list, null | warns "Invalid pi_packages entry", reader skips it | open decision on entries |
+| \`mounts\` entry | null, map, nested list | silent: \`-v :\`, or a source named \`{\` / \`clojure.lang.LazySeq@fe2\` | refused |
+| \`ports\` entry | null, map, nested list | late: "Invalid port mapping: clojure.lang.LazySeq@fe2" / \`{:a b}\` | refused |
+| \`docker_args\` entry | null, map, nested list | silent: \`nil\`, \`"{:a b}"\`, \`"clojure.lang.LazySeq@fe2"\` passed to docker run | refused |
+| \`claude_shared_paths\` entry | null | warns, then crash at launch: NullPointerException in \`user-share-entries\` | refused |
+| \`claude_shared_paths\` entry | number, map, nested list | warns "Invalid claude_shared_paths entry", loads | refused |
+| \`pi_packages\` entry | number, map, nested list, null | warns "Invalid pi_packages entry", reader skips it | refused |
 | \`playbooks\` entry | null, number, map with unknown keys, nested list | late: \`playbook/resolve\` errors name the entry; \`aishell check\` reports them | unchanged (the Playbook entry grammar lives in \`aishell.playbook\`) |
 | \`pre_start\` | number, boolean, map | silent: dropped (\`normalize-pre-start\` returns nil) | refused: must be a string or a list of strings |
-| \`pre_start\` entry | map, nested list | silent: \`"{:a b}"\`, \`"clojure.lang.LazySeq@fe2"\` joined into the command | refused (open decision on entries) |
+| \`pre_start\` entry | map, nested list | silent: \`"{:a b}"\`, \`"clojure.lang.LazySeq@fe2"\` joined into the command | refused |
 | \`resources\` | string, number, boolean, list | late: "Invalid resources: 5" at launch, no file named | refused at load: must be a map |
 | \`resources.memory\` | boolean, float, list, map | late: "Invalid resources.memory: ..." at launch | refused at load (shape: a string or integer); the value checks stay at launch |
 | \`resources.cpus\` | boolean, list, map | late: "Invalid resources.cpus: ..." at launch | refused at load (shape: a string or number); the value checks stay at launch |
@@ -57,8 +57,8 @@ Outcomes: **crash** (uncaught exception), **misleading** (exits "Invalid YAML in
 | \`update_check\` | string, number, \`true\`, list, map with unknown keys | silent: defaults | refused, except \`true\` (enabled) |
 | \`update_check.enabled\` | string, number, list, map | silent: any truthy value enables | refused: must be true or false |
 | \`update_check.interval_days\` | string, boolean, list, map | silent: \`check-due?\` throws inside \`maybe-check-for-update\`'s catch, so the check never runs again | refused: must be a positive integer |
-| unknown keys | top level, \`resources.*\`, \`harness_args.*\` | warn | open decision |
-| unknown keys | \`detection.*\`, \`update_check.*\`, allowlist entry, custom pattern map | silent | open decision |
+| unknown keys | top level, \`resources.*\`, \`harness_args.*\` | warn | warn, key shown as YAML |
+| unknown keys | \`detection.*\`, \`update_check.*\`, allowlist entry, custom pattern map | silent | warn, as at the top level |
 
 Keys already correct and kept: a number, boolean or map in \`mounts\`, \`ports\`, \`pi_packages\`, \`claude_shared_paths\`, \`playbooks\`, \`docker_args\`, \`detection.allowlist\`, \`harness_args.<h>\`, or a number or boolean in \`env\` (aix-01m8v4x1k96w); a null value anywhere is no value. A number or boolean as an entry of a string list (\`docker_args: [--cpus, 2]\`, \`env: {N: 5}\`) is stringified today and stays so; an integer \`ports\` entry keeps its launch hint.
 
@@ -79,22 +79,11 @@ Settled by the user (2026-12-02T11:48Z, answer "1. agree" and "2. yes. Make sure
 
 Settled earlier (aix-01m8v3xbc2m9, aix-01m8v4x1k96w): a string in a list key is one entry, never split; \`docker_args\` splits a string on whitespace; a wrong-shaped value is refused at load with an error naming the key, the file and the value; an env map is valid; a null value is no value.
 
-Open (yours), to settle before this ticket is refined:
+Settled by the user (2026-12-02T13:43Z, answer "all as recommended"):
 
-1. Wrong-shaped entries inside lists (null, map, nested list in \`mounts\`, \`ports\`, \`docker_args\`, \`pre_start\`, \`env\`, \`harness_args.<h>\`, \`claude_shared_paths\`, \`pi_packages\`, \`detection.allowlist\`). aix-01m8v4x1k96w left "nested lists with the existing entry checks"; today some warn and load, some load silently, \`claude_shared_paths: [~]\` crashes at launch.
-   - A: refuse every non-scalar or null entry at load, the same error format; the entry warnings in \`validate-pi-packages\`, \`validate-claude-shared-paths\` and the allowlist check become refusals.
-   - B: refuse only entries with no warning today (they crash or load silently); keep the existing warnings.
-   - Recommendation: A. One rule for every level, and a warning followed by a load is how \`[~]\` reaches the NPE.
-2. A string \`extends\` other than \`global\` or \`none\` (\`extends: nonee\`) applies the Global config silently.
-   - A: refuse at load, \`extends in <file> must be global or none, got nonee\`.
-   - B: warn and treat as \`global\`.
-   - C: leave as is (only non-strings refused).
-   - Recommendation: A. A typo of \`none\` silently merges the Global config, the one thing \`none\` exists to stop.
-3. Unknown keys. Top-level keys, \`resources.*\` and \`harness_args.*\` warn today; unknown keys under \`detection\`, \`update_check\`, an allowlist entry or a custom pattern map are silent; a non-string top-level key (\`5: x\`) crashes the warning.
-   - A: keep warnings, add the same warning for every nested map in the spec, print non-string keys as YAML.
-   - B: refuse unknown keys at every level.
-   - C: keep today's warnings, fix only the \`5: x\` crash.
-   - Recommendation: A. It matches the existing convention and catches \`detection: {enable: false}\` without breaking configs written for a newer aishell.
+1. Wrong-shaped entries inside lists: every null, map or nested-list entry in `mounts`, `ports`, `docker_args`, `pre_start`, `env`, `harness_args.<h>`, `claude_shared_paths`, `pi_packages` and `detection.allowlist` is refused at load, in the same error format. The entry warnings in `validate-pi-packages`, `validate-claude-shared-paths` and the allowlist check become refusals. A number or boolean entry is still turned into a string (assumed decision below).
+2. A string `extends` other than `global` or `none` is refused at load: `extends in <file> must be global or none, got nonee`.
+3. Unknown keys keep warning; the same warning is added for every nested map in the spec (`detection`, `update_check`, an allowlist entry, a custom pattern map); a non-string key is printed as YAML in the warning and no longer crashes.
 
 Assumed:
 
@@ -108,4 +97,3 @@ Assumed:
 - \`detection.allowlist[].reason\` stays optional in the shape, as docs/CONFIGURATION.md says; the "Missing 'reason'" warning is unchanged.
 - Tests in \`aishell.config-test\` through \`load-config\` over the three layers with \`output/exit!\` stubbed, one refused case per table row and layer, plus the YAML value format; the existing refusal tests change to the YAML format.
 - Docs: docs/CONFIGURATION.md lines the fix makes false (an invalid value "warns" where it now refuses) are corrected; CHANGELOG gets a Fixed entry under Unreleased.
-
