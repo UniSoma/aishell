@@ -130,7 +130,7 @@ A project's own aishell configuration, `.aishell/config.yaml` (or `.sandbox/conf
 _Avoid_: repo config, team config
 
 **Local config**:
-One user's uncommitted aishell configuration for one project, `.aishell/config.local.yaml` (or `.sandbox/config.local.yaml`), layered over the **Global config** and **Project config**. It adds to what they set but cannot relax the **Security profile** or choose whether the Global config applies.
+One user's uncommitted aishell configuration for one project, `.aishell/config.local.yaml` (or `.sandbox/config.local.yaml`), merged over the **Global config** and **Project config**. Its settings take precedence, except that it cannot relax the **Security profile**, choose whether the Global config applies, or set global-only keys.
 _Avoid_: personal config, override file, user config
 
 **Playbook**:
