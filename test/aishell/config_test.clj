@@ -348,3 +348,33 @@
   (let [[cfg] (load-layered nil "mounts: [/p]\n" "docker_args: [--privileged]\n")]
     (is (= [{:key "docker_args" :entry "--privileged"}]
            (map #(select-keys % [:key :entry]) (docker-run/refused-entries cfg))))))
+
+
+;; A string mounts
+
+(deftest a-string-mounts-loads-as-one-entry-in-every-layer
+  (doseq [[label layers] [["global" ["mounts: /s\n" nil nil]]
+                          ["project" [nil "mounts: /s\n" nil]]
+                          ["local" [nil nil "mounts: /s\n"]]]]
+    (testing label
+      (is (= ["/s"] (:mounts (first (apply load-layered layers))))))))
+
+(deftest a-string-mounts-gives-launch-mount-args-for-that-entry-only
+  (let [dir (str (fs/create-temp-dir))]
+    (try
+      (let [[cfg] (load-layered nil (str "mounts: " dir "\n") nil)]
+        (is (= ["-v" (str dir ":" dir)] (vec (#'docker-run/build-mount-args (:mounts cfg))))))
+      (finally (fs/delete-tree dir)))))
+
+(deftest a-string-mounts-merges-with-a-list-as-one-entry
+  (is (= ["/g" "/p" "/l"] (:mounts (first (load-layered "mounts: [/g]\n" "mounts: /p\n" "mounts: [/l]\n"))))))
+
+(deftest a-string-mounts-naming-docker-sock-is-a-refused-entry
+  (doseq [project-yaml ["mounts: /var/run/docker.sock\n" "mounts: [/var/run/docker.sock]\n"]]
+    (testing project-yaml
+      (let [[cfg] (load-layered nil project-yaml nil)]
+        (is (= [{:key "mounts" :entry "/var/run/docker.sock"}]
+               (map #(select-keys % [:key :entry]) (docker-run/refused-entries cfg))))))))
+
+(deftest a-blank-string-mounts-loads-as-no-mounts
+  (is (nil? (:mounts (first (load-layered nil "mounts: \"  \"\npre_start: echo p\n" nil))))))

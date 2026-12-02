@@ -1,26 +1,27 @@
 ---
 id: aix-01m8v1g5b2y8
 title: Normalize a string mounts to a list at load time
-status: open
+status: closed
 type: bug
 priority: 1
 mode: afk
 created: '2026-12-02T09:31:17.730125825Z'
-updated: '2026-12-02T09:32:49.737728447Z'
+updated: '2026-12-02T09:33:43.466649137Z'
+closed: '2026-12-02T09:33:43.466649137Z'
 tags:
 - settled
 - ready-for-agent
 acceptance:
 - title: A string mounts in the Global, Project or Local config loads as a one-entry list, and its launch mount args carry only that entry
-  done: false
+  done: true
 - title: A string mounts merges with another layer's mounts list as one entry
-  done: false
+  done: true
 - title: A string mounts naming docker.sock is a refused entry, as the same entry in a list is
-  done: false
+  done: true
 - title: A blank string mounts loads as no mounts
-  done: false
+  done: true
 - title: Tests cover each case above; bb pre-commit passes
-  done: false
+  done: true
 ---
 
 ## Description
@@ -58,3 +59,9 @@ Door sweep (the fix closes a second spelling of an input the refused-entries rul
 - What the fix reads from untrusted input: the parsed YAML value of `mounts`. Cost: one vector of one entry per layer.
 - Trust: the parsed config value, as today. Boundary: YAML parse to config map, in `load-yaml-config`. Check lives: no new check; the existing refused-entries check sees the whole entry. Mechanism: load-time normalization makes a character-split `mounts` impossible for every reader, instead of each reader guarding a string.
 - Variants: the same concat-over-a-string in `merge-configs` for the other list keys; left out by the scoping Decision above.
+
+## Notes
+
+**2026-12-02T09:33:43.466649137Z**
+
+A string mounts in any config layer now loads as a one-entry list (normalize-mounts in load-yaml-config), so it no longer splits into characters that mount ~ and /, and a string naming docker.sock is refused. Blank string loads as no mounts.

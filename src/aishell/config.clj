@@ -64,6 +64,16 @@
                             (cstr/split (cstr/trim docker-args) #"\s+"))
     :else nil))
 
+(defn normalize-mounts
+  "Normalize mounts to a vector at load time. A string is one entry, never
+   split; a blank string is nil. A list becomes a vector; any other value
+   passes through unchanged."
+  [mounts]
+  (cond
+    (string? mounts) (when-not (cstr/blank? mounts) [mounts])
+    (sequential? mounts) (vec mounts)
+    :else mounts))
+
 (defn normalize-harness-arg
   "Convert string to single-element list, pass lists through."
   [arg-val]
@@ -374,7 +384,8 @@
                      (dissoc parsed :pi_packages :update_check))]
         (cond-> parsed
           (contains? parsed :pre_start) (update :pre_start normalize-pre-start)
-          (contains? parsed :docker_args) (update :docker_args normalize-docker-args)))
+          (contains? parsed :docker_args) (update :docker_args normalize-docker-args)
+          (contains? parsed :mounts) (update :mounts normalize-mounts)))
       (catch Exception e
         (output/error (str "Invalid YAML in " path ": " (.getMessage e)))))))
 
