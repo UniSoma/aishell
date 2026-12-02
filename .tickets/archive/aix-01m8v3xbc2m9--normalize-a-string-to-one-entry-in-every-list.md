@@ -1,25 +1,26 @@
 ---
 id: aix-01m8v3xbc2m9
 title: Normalize a string to one entry in every list-valued config key
-status: open
+status: closed
 type: bug
 priority: 1
 mode: afk
 created: '2026-12-02T10:13:27.042844388Z'
-updated: '2026-12-02T10:14:51.056269840Z'
+updated: '2026-12-02T10:22:29.807363699Z'
+closed: '2026-12-02T10:22:29.807363699Z'
 acceptance:
 - title: A string in ports, pi_packages (Global config), claude_shared_paths, playbooks, env, a harness_args harness or detection.allowlist loads as a one-entry list in the Global, Project and Local config
-  done: false
+  done: true
 - title: A string mounts still loads as one entry, through the same normalization
-  done: false
+  done: true
 - title: A string playbooks, claude_shared_paths or pi_packages loads without a must-be-a-list warning; a map in those keys still warns
-  done: false
+  done: true
 - title: A blank string in those keys, other than a harness_args value, loads as no value
-  done: false
+  done: true
 - title: Tests cover each case above; bb pre-commit passes
-  done: false
+  done: true
 - title: A string in any of those keys merges with another layer's list as one entry
-  done: false
+  done: true
 tags:
 - settled
 - ready-for-agent
@@ -75,3 +76,9 @@ Door sweep (the fix closes a second spelling of inputs existing rules guard; it 
 - What the fix reads from untrusted input: the parsed YAML value of each key. Cost: one vector of one entry per key per layer.
 - Trust: the parsed config value, as today. Boundary: YAML parse to config map, in `load-yaml-config`. Check lives: no new check; the existing checks see the whole entry. Mechanism: load-time normalization makes a character-split value impossible for every reader.
 - Variants: `rg 'concat|sequential\?' src` lists the other list operations; the ones outside `aishell.config` take values aishell builds or already guard with `sequential?`. Inside, `merge-configs`, `merge-detection` and `merge-harness-args` all read normalized values after this fix.
+
+## Notes
+
+**2026-12-02T10:22:29.807363699Z**
+
+A string in mounts, ports, pi_packages, claude_shared_paths, playbooks, env, detection.allowlist or a harness_args harness now loads as one entry in every config layer (normalize-list and normalize-config-lists in load-yaml-config), so no reader splits it into characters; a blank string loads as no value, and the string must-be-a-list warnings are gone. CHANGELOG Fixed entry added.

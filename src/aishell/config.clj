@@ -64,15 +64,15 @@
                             (cstr/split (cstr/trim docker-args) #"\s+"))
     :else nil))
 
-(defn normalize-mounts
-  "Normalize mounts to a vector at load time. A string is one entry, never
-   split; a blank string is nil. A list becomes a vector; any other value
-   passes through unchanged."
-  [mounts]
+(defn normalize-list
+  "Normalize the value of a list-valued key to a vector. A string is one
+   entry, never split; a blank string is nil. A list becomes a vector; any
+   other value, such as an env map, passes through unchanged."
+  [value]
   (cond
-    (string? mounts) (when-not (cstr/blank? mounts) [mounts])
-    (sequential? mounts) (vec mounts)
-    :else mounts))
+    (string? value) (when-not (cstr/blank? value) [value])
+    (sequential? value) (vec value)
+    :else value))
 
 (defn normalize-harness-arg
   "Convert string to single-element list, pass lists through."
@@ -189,7 +189,8 @@
   resources)
 
 (defn validate-config
-  "Validate config map. Warns on unknown keys. Returns config unchanged."
+  "Validate config map. Warns on unknown keys and on invalid values of some
+   known keys. Returns config unchanged."
   [config source-path]
   (when config
     (let [config-keys (set (keys config))
@@ -210,7 +211,7 @@
       (validate-claude-shared-paths paths source-path))
     (when-let [resources (:resources config)]
       (validate-resources resources source-path))
-    (when (and (contains? config :playbooks) (not (sequential? (:playbooks config))))
+    (when (and (some? (:playbooks config)) (not (sequential? (:playbooks config))))
       (output/warn (str "playbooks in " source-path " must be a list")))
     (when (and (contains? config :update_check)
                (not= source-path (global-config-path)))
@@ -220,16 +221,16 @@
   config)
 
 (defn merge-harness-args
-  "Merge harness_args maps: merge keys, concatenate per-harness lists.
-   Global defaults come first (can be overridden by position)."
+  "Merge two harness_args maps, concatenating each harness's lists with
+   global-args first, so on the command line a project-args entry comes later
+   and can override it. Expects each value to be a list already, as
+   load-yaml-config leaves it after normalize-harness-args."
   [global-args project-args]
-  (let [global-normalized (normalize-harness-args global-args)
-        project-normalized (normalize-harness-args project-args)]
-    (merge-with (fn [global-list project-list]
-                  (vec (concat (or global-list [])
-                               (or project-list []))))
-                global-normalized
-                project-normalized)))
+  (merge-with (fn [global-list project-list]
+                (vec (concat (or global-list [])
+                             (or project-list []))))
+              global-args
+              project-args))
 
 (defn merge-detection
   "Custom merge for detection config.
@@ -368,13 +369,33 @@
     ;; Remove :extends key from result
     (dissoc merged-with-detection :extends)))
 
+(def ^:private string-entry-keys
+  "Top-level keys whose string value is one entry of a list."
+  [:mounts :ports :pi_packages :claude_shared_paths :playbooks :env])
+
+(defn- normalize-config-lists
+  "Normalize each list-valued key config holds, nested ones included, so a
+   string is one entry. A nil harness_args value becomes []."
+  [config]
+  (let [config (reduce (fn [acc k]
+                         (cond-> acc (contains? acc k) (update k normalize-list)))
+                       config
+                       string-entry-keys)]
+    (cond-> config
+      (and (map? (:detection config)) (contains? (:detection config) :allowlist))
+      (update-in [:detection :allowlist] normalize-list)
+      (map? (:harness_args config))
+      (update :harness_args normalize-harness-args))))
+
 (defn load-yaml-config
-  "Load and parse YAML config from path. Returns parsed config or nil on error."
+  "Load and parse the YAML config at path, with list-valued keys normalized.
+   Returns nil when path does not exist; exits on invalid YAML."
   [path]
   (when (fs/exists? path)
     (try
       (let [parsed (-> (slurp path)
                        yaml/parse-string
+                       normalize-config-lists
                        (validate-config path))
             ;; Global config: relative playbooks anchor at ~/.aishell.
             ;; Project and Local config: global-only keys are dropped.
@@ -384,8 +405,7 @@
                      (dissoc parsed :pi_packages :update_check))]
         (cond-> parsed
           (contains? parsed :pre_start) (update :pre_start normalize-pre-start)
-          (contains? parsed :docker_args) (update :docker_args normalize-docker-args)
-          (contains? parsed :mounts) (update :mounts normalize-mounts)))
+          (contains? parsed :docker_args) (update :docker_args normalize-docker-args)))
       (catch Exception e
         (output/error (str "Invalid YAML in " path ": " (.getMessage e)))))))
 

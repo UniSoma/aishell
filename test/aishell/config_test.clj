@@ -254,8 +254,8 @@
              (:playbooks (config/load-config project)))))))
 
 
-(deftest playbooks-written-as-a-string-warns
-  (is (str/includes? (captured-warnings #(config/validate-config {:playbooks "~/pb"} "/x/config.yaml"))
+(deftest playbooks-written-as-a-map-warns
+  (is (str/includes? (captured-warnings #(config/validate-config {:playbooks {:source "~/pb"}} "/x/config.yaml"))
                      "playbooks in /x/config.yaml must be a list")))
 
 
@@ -378,3 +378,97 @@
 
 (deftest a-blank-string-mounts-loads-as-no-mounts
   (is (nil? (:mounts (first (load-layered nil "mounts: \"  \"\npre_start: echo p\n" nil))))))
+
+
+;; A string in any other list-valued key
+
+(def ^:private string-list-keys
+  "Keys whose string value loads as one entry: [key yaml-value entry]."
+  [[:ports "8080:80" "8080:80"]
+   [:claude_shared_paths "agents" "agents"]
+   [:playbooks "/pb" "/pb"]])
+
+(deftest a-string-list-key-loads-as-one-entry-in-every-layer
+  (doseq [[k v entry] string-list-keys
+          [label layers] [["global" [(str (name k) ": " v "\n") nil nil]]
+                          ["project" [nil (str (name k) ": " v "\n") nil]]
+                          ["local" [nil nil (str (name k) ": " v "\n")]]]]
+    (testing (str k " " label)
+      (is (= [entry] (get (first (apply load-layered layers)) k))))))
+
+(deftest a-string-list-key-merges-with-a-list-as-one-entry
+  (doseq [[k] string-list-keys]
+    (testing k
+      (is (= ["/g" "/p" "/l"]
+             (get (first (load-layered (str (name k) ": [/g]\n")
+                                       (str (name k) ": /p\n")
+                                       (str (name k) ": [/l]\n")))
+                  k))))))
+
+(deftest a-string-harness-args-value-and-allowlist-merge-as-one-entry
+  (is (= {:claude ["--g" "--p" "--l"]}
+         (:harness_args (first (load-layered "harness_args:\n  claude: [--g]\n"
+                                             "harness_args:\n  claude: --p\n"
+                                             "harness_args:\n  claude: [--l]\n")))))
+  (is (= [{:path "g" :reason "r"} "p.env" {:path "l" :reason "r"}]
+         (get-in (first (load-layered "detection:\n  allowlist: [{path: g, reason: r}]\n"
+                                      "detection:\n  allowlist: p.env\n"
+                                      "detection:\n  allowlist: [{path: l, reason: r}]\n"))
+                 [:detection :allowlist]))))
+
+(deftest a-string-env-gives-one-env-arg-in-every-layer
+  (doseq [[label layers] [["global" ["env: FOO=bar\n" nil nil]]
+                          ["project" [nil "env: FOO=bar\n" nil]]
+                          ["local" [nil nil "env: FOO=bar\n"]]]]
+    (testing label
+      (is (= ["-e" "FOO=bar"]
+             (vec (#'docker-run/build-env-args (:env (first (apply load-layered layers)))))))))
+  (testing "merged with another layer's list"
+    (is (= {:BAZ "1" :FOO "bar"}
+           (:env (first (load-layered "env: [BAZ=1]\n" "env: FOO=bar\n" nil)))))))
+
+(deftest a-string-harness-args-value-loads-as-one-entry-in-every-layer
+  (doseq [[label layers] [["global" ["harness_args:\n  claude: --model x\n" nil nil]]
+                          ["project" [nil "harness_args:\n  claude: --model x\n" nil]]
+                          ["local" [nil nil "harness_args:\n  claude: --model x\n"]]]]
+    (testing label
+      (is (= ["--model x"] (get-in (first (apply load-layered layers)) [:harness_args :claude]))))))
+
+(deftest a-string-detection-allowlist-loads-as-one-entry
+  (doseq [[label layers] [["global" ["detection:\n  allowlist: secret.env\n" nil nil]]
+                          ["project" [nil "detection:\n  allowlist: secret.env\n" nil]]
+                          ["local" [nil nil "detection:\n  allowlist: secret.env\n"]]]]
+    (testing label
+      (let [[cfg warnings] (apply load-layered layers)]
+        (is (= ["secret.env"] (get-in cfg [:detection :allowlist])))
+        (is (= 1 (count (re-seq #"Invalid allowlist entry" warnings))))))))
+
+(deftest a-string-pi-packages-in-the-global-config-loads-as-one-entry
+  (doseq [project-yaml [nil "mounts: [/p]\n"]]
+    (testing (pr-str project-yaml)
+      (let [[cfg warnings] (load-layered "pi_packages: npm:foo\n" project-yaml nil)]
+        (is (= ["npm:foo"] (:pi_packages cfg)))
+        (is (not (str/includes? warnings "must be a list")))))))
+
+(deftest a-string-list-key-loads-without-a-must-be-a-list-warning
+  (doseq [k [:playbooks :claude_shared_paths]]
+    (testing k
+      (let [[_ warnings] (load-layered nil (str (name k) ": /p\n") nil)]
+        (is (not (str/includes? warnings "must be a list"))))
+      (let [[_ warnings] (load-layered nil (str (name k) ":\n  source: /p\n") nil)]
+        (is (str/includes? warnings "must be a list")))))
+  (testing "a map pi_packages in the global config still warns"
+    (is (str/includes? (second (load-layered "pi_packages:\n  a: b\n" nil nil)) "must be a list"))))
+
+(deftest a-blank-string-list-key-loads-as-no-value
+  (doseq [[label yaml path] [["ports" "ports: \"  \"\n" [:ports]]
+                             ["claude_shared_paths" "claude_shared_paths: \"\"\n" [:claude_shared_paths]]
+                             ["playbooks" "playbooks: \" \"\n" [:playbooks]]
+                             ["env" "env: \" \"\n" [:env]]
+                             ["detection.allowlist" "detection:\n  allowlist: \" \"\n" [:detection :allowlist]]]]
+    (testing label
+      (let [[cfg warnings] (load-layered nil (str yaml "pre_start: echo p\n") nil)]
+        (is (nil? (get-in cfg path)))
+        (is (not (str/includes? warnings "must be a list"))))))
+  (testing "pi_packages"
+    (is (nil? (:pi_packages (first (load-layered "pi_packages: \"\"\npre_start: echo g\n" nil nil)))))))
