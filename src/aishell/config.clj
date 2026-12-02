@@ -12,10 +12,6 @@
             [aishell.output :as output]
             [aishell.playbook :as playbook]))
 
-(def known-keys
-  "Valid config keys. Unknown keys trigger warning."
-  #{:mounts :env :ports :docker_args :pre_start :extends :harness_args :detection :pi_packages :update_check :claude_isolation :claude_shared_paths :resources :security_profile :playbooks})
-
 (def known-harnesses
   "Harness names accepted under `harness_args`, derived from the registry.
 
@@ -23,6 +19,237 @@
    read by the vscode command, so it is added by hand. A known wart, left for a
    future command registry."
   (into #{"vscode"} (map :subcommand) harness/registry))
+
+(def unquoted-port-hint
+  "Appended to an error about an integer port mapping. YAML 1.1 reads an
+   unquoted HOST:CONTAINER such as 22:22 as an integer."
+  "an unquoted 22:22 is read as the number 1342; quote the mapping: \"22:22\"")
+
+(def ^:private print-limits
+  "How much of a value an error prints: items per list or map, nesting depth,
+   and characters. A YAML alias can expand a short file into a huge value."
+  {:items 10 :depth 3 :chars 200})
+
+(defn- clip
+  "v cut down to the :items of print-limits per list or map and to depth
+   levels of nesting, a cut part replaced by ... (yaml-value applies :chars)."
+  [v depth]
+  (let [{:keys [items]} print-limits
+        more? (fn [coll] (> (bounded-count (inc items) coll) items))]
+    (cond
+      (and (coll? v) (zero? depth)) "..."
+      (map? v) (cond-> (apply array-map (mapcat (fn [[k x]] [k (clip x (dec depth))]) (take items v)))
+                 (more? v) (assoc "..." "..."))
+      (coll? v) (cond-> (mapv #(clip % (dec depth)) (take items v))
+                  (more? v) (conj "..."))
+      ;; YAML reads an unquoted date such as 2024-01-01 as a timestamp.
+      (inst? v) (let [s (str (.toInstant ^java.util.Date v))]
+                  (if (cstr/ends-with? s "T00:00:00Z") (subs s 0 10) s))
+      :else v)))
+
+(defn- yaml-value
+  "v printed as flow-style YAML, the way a config file would write it:
+   {a: b}, [[a, b]], 5, abc, \"a\\nb\". Cut to print-limits."
+  [v]
+  (let [{:keys [depth chars]} print-limits
+        ;; Inside a list a multi-line string prints double-quoted, not as a block.
+        s (cstr/trim (yaml/generate-string [(clip v depth)]
+                                           :dumper-options {:flow-style :flow :width 100000}))
+        s (subs s 1 (dec (count s)))]
+    (if (> (count s) chars) (str (subs s 0 chars) "...") s)))
+
+(defn- key-label
+  "A config key as the user wrote it: a keyword's name, any other key as YAML."
+  [k]
+  (if (keyword? k) (subs (str k) 1) (yaml-value k)))
+
+(defn- label-text
+  "A key path as an error names it. The label holds keys, ::entry for a list
+   entry and ::key for a map key: [:mounts ::entry] is \"mounts entry\",
+   [:detection :allowlist ::entry :path] is \"path of a detection.allowlist
+   entry\", [:env ::key] is \"env key\". A key with a dot in it is quoted."
+  [label]
+  (let [part (fn [ks] (cstr/join "." (map #(let [s (key-label %)]
+                                              (if (cstr/includes? s ".") (str "'" s "'") s))
+                                           ks)))
+        i (.lastIndexOf ^java.util.List label ::entry)]
+    (cond
+      (= ::key (peek label)) (str (label-text (pop label)) " key")
+      (neg? i) (part label)
+      :else (let [owner (str (label-text (subvec label 0 i)) " entry")
+                  after (subvec label (inc i))]
+              (if (seq after) (str (part after) " of a " owner) owner)))))
+
+;; A shape is a map whose :check, (fn [v label path]), returns
+;; {:errors [...] :warnings [...]} for one value: label is the value's key
+;; path, as label-text takes it, and path is the config file. check-shape
+;; skips a null value, which is no value, unless the shape sets :refuse-nil.
+
+(defn- check-shape [shape v label path]
+  (if (and (nil? v) (not (:refuse-nil shape)))
+    {}
+    ((:check shape) v label path)))
+
+(defn- shape-error
+  "{:errors [message]} for value v at label in the file at path, which must
+   be desc. hint, or for a timestamp a reminder to quote the date, is appended
+   in parentheses. An empty label names the file alone."
+  [label path desc v & [hint]]
+  (let [hint (or hint (when (inst? v) "YAML reads an unquoted date as a timestamp; quote it"))]
+    {:errors [(str (if (empty? label) path (str (label-text label) " in " path))
+                   " must be " desc ", got " (yaml-value v)
+                   (when hint (str " (" hint ")")))]}))
+
+(defn- merge-problems [results]
+  {:errors (vec (mapcat :errors results))
+   :warnings (vec (mapcat :warnings results))})
+
+(defn- leaf
+  "A shape whose value must satisfy pred, described as desc. opts: :refuse-nil,
+   and :hint, (fn [v]) returning text appended to the error or nil."
+  [desc pred & {:keys [refuse-nil hint]}]
+  {:refuse-nil refuse-nil
+   :check (fn [v label path]
+            (if (pred v)
+              {}
+              (shape-error label path desc v (when hint (hint v)))))})
+
+(defn- scalar? [v]
+  (or (string? v) (number? v) (boolean? v)))
+
+(def ^:private scalar-entry
+  "A list entry that counts as a string: a number or boolean passes too."
+  (leaf "a string" scalar? :refuse-nil true))
+
+(def ^:private non-empty-string-entry
+  "A list entry that must name something: a number or boolean passes, a blank
+   string is refused."
+  (leaf "a non-empty string" #(and (scalar? %) (not (cstr/blank? (str %)))) :refuse-nil true))
+
+(defn- entries
+  "A list-valued key: a string, one entry, or a list whose every entry has
+   entry-shape. A blank string passes unchecked. desc describes the whole
+   value; hint is passed to leaf for a value that is not a string or a list."
+  [desc entry-shape & {:keys [hint]}]
+  (let [bad (leaf desc (constantly false) :hint hint)]
+    {:check (fn [v label path]
+              (let [entry-label (conj label ::entry)]
+                (cond
+                  (string? v) (if (cstr/blank? v) {} (check-shape entry-shape v entry-label path))
+                  (sequential? v) (merge-problems (map #(check-shape entry-shape % entry-label path) v))
+                  :else ((:check bad) v label path))))}))
+
+(defn- keyed
+  "A map with the known fields, a vector of [key shape], each checked under
+   its own label. An unknown key warns; a key in required that is missing or
+   null is refused with desc. unknown-name names the map in the warning."
+  [desc fields & {:keys [required unknown-name refuse-nil]}]
+  (let [field-map (into {} fields)]
+    {:refuse-nil refuse-nil
+     :check (fn [v label path]
+              (if-not (map? v)
+                (shape-error label path desc v)
+                (let [unknown (remove #(contains? field-map %) (keys v))
+                      missing (remove #(some? (get v %)) required)]
+                  (merge-problems
+                   (concat
+                    (when (seq missing) [(shape-error label path desc v)])
+                    (for [[k shape] fields :when (contains? v k)]
+                      (check-shape shape (get v k) (conj label k) path))
+                    (when (seq unknown)
+                      [{:warnings [(str "Unknown " (or unknown-name (str (label-text label) " keys")) " in " path ": "
+                                        (cstr/join ", " (map key-label unknown))
+                                        "\nValid keys: " (cstr/join ", " (map (comp name first) fields)))]}]))))))}))
+
+(defn- map-of
+  "A map whose every value has val-shape. Its keys are free unless key-shape
+   is given, which checks each key."
+  [desc val-shape & {:keys [key-shape]}]
+  {:check (fn [v label path]
+            (if-not (map? v)
+              (shape-error label path desc v)
+              (merge-problems
+               (for [[k fv] v]
+                 (merge-problems
+                  [(when key-shape (check-shape key-shape k (conj label ::key) path))
+                   (check-shape val-shape fv (conj label k) path)])))))})
+
+(defn- alt
+  "A value checked by the shape of the first [pred shape] whose pred it
+   satisfies (a nil shape accepts it), else refused with desc."
+  [desc & {:keys [refuse-nil choices]}]
+  {:refuse-nil refuse-nil
+   :check (fn [v label path]
+            (if-let [[_ shape] (first (filter #((first %) v) choices))]
+              (if shape (check-shape shape v label path) {})
+              (shape-error label path desc v)))})
+
+(def ^:private string-list
+  (entries "a string or a list of strings" scalar-entry))
+
+(def ^:private config-fields
+  "The shape of each top-level config key. The unknown-key warning lists the
+   valid keys in this order. Only shapes are checked here: unsafe
+   claude_shared_paths entries are refused at mount time by
+   aishell.validation, and resources values by
+   aishell.docker.run/build-resource-args."
+  [[:mounts string-list]
+   [:env (alt "a map, a string or a list of strings"
+              :choices [[map? (map-of "a map" (leaf "a string, number, boolean or null" scalar?)
+                                      :key-shape (leaf "a variable name" keyword? :refuse-nil true
+                                                       :hint #(when (boolean? %)
+                                                                "YAML reads an unquoted yes, no, on or off as true or false; quote it")))]
+                        [#(or (string? %) (sequential? %)) string-list]])]
+   [:ports (entries "a string or a list of strings" scalar-entry
+                        :hint #(when (integer? %) unquoted-port-hint))]
+   [:docker_args string-list]
+   [:pre_start string-list]
+   [:extends (leaf "global or none" #{"global" "none"})]
+   [:harness_args (map-of "a map of Harness names to arguments" string-list)]
+   [:detection (keyed "a map"
+                      [[:enabled (leaf "true or false" boolean?)]
+                       [:custom_patterns
+                        (map-of "a map of glob to severity"
+                                (alt "a severity string or a map"
+                                     :refuse-nil true
+                                     :choices [[string? nil]
+                                               [map? (keyed "a map"
+                                                            [[:severity (leaf "a string" string?)]
+                                                             [:reason (leaf "a string" scalar?)]
+                                                             [:description (leaf "a string" scalar?)]])]]))]
+                       [:allowlist (entries "a list of allowlist entries"
+                                                (keyed "a map with path and reason"
+                                                       [[:path (leaf "a string" string?)]
+                                                        [:reason (leaf "a string" scalar?)]]
+                                                       :required [:path]
+                                                       :refuse-nil true))]])]
+   [:pi_packages (entries "a string or a list of strings" non-empty-string-entry)]
+   [:update_check (alt "true, false or a map"
+                       :choices [[boolean? nil]
+                                 [map? (keyed "a map"
+                                              [[:enabled (leaf "true or false" boolean?)]
+                                               [:interval_days (leaf "a positive integer" #(and (integer? %) (pos? %)))]])]])]
+   [:claude_isolation (leaf "a string" string?)]
+   [:claude_shared_paths (entries "a string or a list of strings" non-empty-string-entry)]
+   [:resources (keyed "a map"
+                      [[:memory (leaf "a string or an integer" #(or (string? %) (integer? %)))]
+                       [:cpus (leaf "a string or a number" #(or (string? %) (number? %)))]])]
+   [:security_profile (leaf "a string" string?)]
+   [:playbooks (leaf "a string or a list of strings" #(or (string? %) (sequential? %)))]])
+
+(def ^:private config-shape
+  (keyed "a map of settings" config-fields :unknown-name "config keys"))
+
+(def known-keys
+  "Valid top-level config keys, taken from config-fields."
+  (set (map first config-fields)))
+
+(defn- shape-problems
+  "{:errors [...] :warnings [...]} for the parsed config at path checked
+   against config-shape: an error for each value of the wrong shape, a warning
+   for each unknown key at any level."
+  [parsed path]
+  (check-shape config-shape parsed [] path))
 
 (defn project-config-path
   "Path to project config: PROJECT_DIR/<active-dir>/config.yaml.
@@ -95,7 +322,7 @@
   "Warn if harness_args names a harness that does not exist."
   [harness-args-map source-path]
   (when harness-args-map
-    (let [config-harnesses (set (map name (keys harness-args-map)))
+    (let [config-harnesses (set (map key-label (keys harness-args-map)))
           unknown (clojure.set/difference config-harnesses known-harnesses)]
       (when (seq unknown)
         (output/warn (str "Unknown harness names in " source-path
@@ -103,51 +330,30 @@
                           (clojure.string/join ", " (sort unknown))))))))
 
 (defn validate-detection-config
-  "Validate detection config. Warns on invalid severity and missing reason.
-   Returns config unchanged."
+  "Warn on a custom pattern severity other than high, medium or low, in either
+   form, and on an allowlist entry without a reason. Returns config unchanged."
   [detection-config source-path]
   (when detection-config
-    ;; Validate custom_patterns severities
-    (when-let [patterns (:custom_patterns detection-config)]
-      (doseq [[pattern opts] patterns]
-        (when-let [severity (:severity opts)]
-          (when-not (contains? #{"high" "medium" "low"} severity)
-            (output/warn (str "Invalid severity in " source-path
-                              " custom pattern '" pattern "': " severity
-                              "\nValid values: high, medium, low"))))))
-    ;; Validate allowlist entries must be maps with :path and :reason
-    (when-let [allowlist (:allowlist detection-config)]
-      (doseq [entry allowlist]
-        (cond
-          (not (map? entry))
-          (output/warn (str "Invalid allowlist entry in " source-path
-                            ": must be a map with 'path' and 'reason' keys, got: " (pr-str entry)))
-          (not (:path entry))
-          (output/warn (str "Missing 'path' in " source-path " allowlist entry: " (pr-str entry)))
-          (not (:reason entry))
-          (output/warn (str "Missing 'reason' in " source-path
-                            " allowlist entry for path: " (:path entry)))))))
+    (doseq [[pattern opts] (:custom_patterns detection-config)
+            :let [severity (if (map? opts) (:severity opts) opts)]
+            :when (and (some? severity) (not (contains? #{"high" "medium" "low"} severity)))]
+      (output/warn (str "Invalid severity in " source-path
+                        " custom pattern '" (key-label pattern) "': " severity
+                        "\nValid values: high, medium, low")))
+    (doseq [entry (:allowlist detection-config)
+            :when (not (:reason entry))]
+      (output/warn (str "Missing 'reason' in " source-path
+                        " allowlist entry for path: " (:path entry)))))
   detection-config)
 
 (defn validate-pi-packages
-  "Validate pi_packages config. Warns when source-path is not the Global
-   config, since pi_packages is global-only.
-   Validates entries are non-empty strings. Returns pi-packages unchanged."
+  "Warn when pi_packages is set outside the Global config, since it is
+   global-only. Returns pi-packages unchanged."
   [pi-packages source-path]
-  (when pi-packages
-    (when (not= source-path (global-config-path))
-      (output/warn (str "pi_packages in " source-path " will be ignored.\n"
-                        "pi_packages is a global-only setting. Move it to: "
-                        (global-config-path))))
-    ;; Validate: must be sequential
-    (when-not (sequential? pi-packages)
-      (output/warn (str "pi_packages in " source-path " must be a list of strings")))
-    ;; Validate entries are non-empty strings
-    (when (sequential? pi-packages)
-      (doseq [entry pi-packages]
-        (when (or (not (string? entry)) (clojure.string/blank? entry))
-          (output/warn (str "Invalid pi_packages entry in " source-path
-                            ": must be a non-empty string, got: " (pr-str entry)))))))
+  (when (and pi-packages (not= source-path (global-config-path)))
+    (output/warn (str "pi_packages in " source-path " will be ignored.\n"
+                      "pi_packages is a global-only setting. Move it to: "
+                      (global-config-path))))
   pi-packages)
 
 (defn validate-claude-isolation
@@ -159,60 +365,20 @@
                       "\nValid values: shared, project")))
   value)
 
-(defn validate-claude-shared-paths
-  "Validate claude_shared_paths config. Must be a list of non-empty strings.
-   Unlike pi_packages this is a legitimate per-project key, so there is no
-   global-only warning. Returns value unchanged. Guard-rail rejection of unsafe
-   entries (machine-state collisions, absolute paths, '..' escapes) happens at
-   mount-build time in aishell.validation, not here (this checker is advisory)."
-  [paths source-path]
-  (when-not (sequential? paths)
-    (output/warn (str "claude_shared_paths in " source-path " must be a list of strings")))
-  (when (sequential? paths)
-    (doseq [entry paths]
-      (when (or (not (string? entry)) (clojure.string/blank? entry))
-        (output/warn (str "Invalid claude_shared_paths entry in " source-path
-                          ": must be a non-empty string, got: " (pr-str entry))))))
-  paths)
-
-(defn validate-resources
-  "Warn on keys under resources other than memory and cpus. Returns resources
-   unchanged. The values are checked by aishell.docker.run/build-resource-args,
-   which exits on a bad one."
-  [resources source-path]
-  (when (map? resources)
-    (let [unknown (remove #{:memory :cpus} (keys resources))]
-      (when (seq unknown)
-        (output/warn (str "Unknown resources keys in " source-path ": "
-                          (clojure.string/join ", " (map name unknown))
-                          "\nValid keys: memory, cpus")))))
-  resources)
-
 (defn validate-config
-  "Validate config map. Warns on unknown keys and on invalid values of some
-   known keys. Returns config unchanged."
+  "Warn on unknown keys at any level and on invalid values of some known
+   keys. Returns config unchanged."
   [config source-path]
   (when config
-    (let [config-keys (set (keys config))
-          unknown (clojure.set/difference config-keys known-keys)]
-      (when (seq unknown)
-        (output/warn (str "Unknown config keys in " source-path ": "
-                          (clojure.string/join ", " (map name unknown))
-                          "\nValid keys: mounts, env, ports, docker_args, pre_start, extends, harness_args, detection, pi_packages, update_check, claude_isolation, claude_shared_paths, resources, security_profile, playbooks"))))
+    (run! output/warn (:warnings (shape-problems config source-path)))
     (when-let [harness-args (:harness_args config)]
       (validate-harness-names harness-args source-path))
     (when-let [detection (:detection config)]
       (validate-detection-config detection source-path))
     (when-let [pi-packages (:pi_packages config)]
       (validate-pi-packages pi-packages source-path))
-    (when (contains? config :claude_isolation)
+    (when (some? (:claude_isolation config))
       (validate-claude-isolation (:claude_isolation config) source-path))
-    (when-let [paths (:claude_shared_paths config)]
-      (validate-claude-shared-paths paths source-path))
-    (when-let [resources (:resources config)]
-      (validate-resources resources source-path))
-    (when (and (some? (:playbooks config)) (not (sequential? (:playbooks config))))
-      (output/warn (str "playbooks in " source-path " must be a list")))
     (when (and (contains? config :update_check)
                (not= source-path (global-config-path)))
       (output/warn (str "update_check in " source-path " will be ignored.\n"
@@ -375,67 +541,41 @@
 
 (defn- normalize-config-lists
   "Normalize each list-valued key config holds, nested ones included, so a
-   string is one entry. A nil harness_args value becomes []."
+   string is one entry. A nil harness_args value becomes [], a number or
+   boolean pi_packages or claude_shared_paths entry becomes a string, and a
+   detection key set to null is dropped, so a null enabled leaves detection on."
   [config]
   (let [config (reduce (fn [acc k]
                          (cond-> acc (contains? acc k) (update k normalize-list)))
                        config
                        string-entry-keys)]
     (cond-> config
+      (sequential? (:pi_packages config)) (update :pi_packages #(mapv str %))
+      (sequential? (:claude_shared_paths config)) (update :claude_shared_paths #(mapv str %))
+      (map? (:detection config))
+      (update :detection #(into {} (remove (comp nil? val)) %))
       (and (map? (:detection config)) (contains? (:detection config) :allowlist))
       (update-in [:detection :allowlist] normalize-list)
       (map? (:harness_args config))
       (update :harness_args normalize-harness-args))))
 
-(def unquoted-port-hint
-  "Appended to an error about an integer port mapping. YAML 1.1 reads an
-   unquoted HOST:CONTAINER such as 22:22 as an integer."
-  "an unquoted 22:22 is read as the number 1342; quote the mapping: \"22:22\"")
-
-(defn- list-value-errors
-  "Return one message for each list-valued key in the parsed config at path
-   whose value is neither a string, a list nor null (nor a map, for env)."
-  [parsed path]
-  (let [harness-args (when (map? parsed) (:harness_args parsed))
-        detection (when (map? parsed) (:detection parsed))
-        entries (concat
-                 (when (map? parsed)
-                   (for [k (conj string-entry-keys :docker_args)
-                         :when (contains? parsed k)]
-                     [(name k) k (get parsed k)]))
-                 (when (and (map? detection) (contains? detection :allowlist))
-                   [["detection.allowlist" :allowlist (:allowlist detection)]])
-                 (when (map? harness-args)
-                   (for [[h v] harness-args]
-                     [(str "harness_args." (if (keyword? h) (subs (str h) 1) h)) :harness_args v])))]
-    (for [[label k v] entries
-          :when (not (or (nil? v) (string? v) (sequential? v) (and (= k :env) (map? v))))]
-      (str label " in " path " must be "
-           (case k
-             :env "a map, a string or a list of strings"
-             :allowlist "a list of allowlist entries"
-             "a string or a list of strings")
-           ", got " (pr-str v)
-           (when (and (= k :ports) (integer? v))
-             (str " (" unquoted-port-hint ")"))))))
-
 (defn load-yaml-config
   "Load and parse the YAML config at path, with list-valued keys normalized.
-   Returns nil when path does not exist; exits on invalid YAML and on a
-   list-valued key holding a number, a boolean or a map (a map is valid for
-   env)."
+   Returns nil when path does not exist; exits on invalid YAML, on a file that
+   is not a map of settings, and on a value of the wrong shape for its key, at
+   any level (see config-shape)."
   [path]
   (when (fs/exists? path)
     (let [parsed (try
                    (yaml/parse-string (slurp path))
                    (catch Exception e
                      (output/error (str "Invalid YAML in " path ": " (.getMessage e)))))]
-      (when-let [errors (seq (list-value-errors parsed path))]
+      (when-let [errors (seq (:errors (shape-problems parsed path)))]
         (output/error (cstr/join "\n" errors)))
       (try
         (let [parsed (-> parsed
-                         normalize-config-lists
-                         (validate-config path))
+                         (validate-config path)
+                         normalize-config-lists)
               ;; Global config: relative playbooks anchor at ~/.aishell.
               ;; Project and Local config: global-only keys are dropped.
               parsed (if (= path (global-config-path))

@@ -361,8 +361,7 @@ extends: global
 
 mounts:
   - /path/to/data
-  - source: $HOME/.secrets
-    target: /secrets
+  - $HOME/.secrets:/secrets
 
 env:
   DATABASE_URL: passthrough

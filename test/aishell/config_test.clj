@@ -67,19 +67,6 @@
     (let [merged (config/merge-configs {:claude_shared_paths ["a"]} {})]
       (is (= ["a"] (:claude_shared_paths merged))))))
 
-(deftest validate-claude-shared-paths-warns-on-bad-entries
-  (testing "non-list value warns"
-    (is (re-find #"must be a list"
-                 (captured-warnings
-                  #(config/validate-claude-shared-paths "nope" "/x")))))
-  (testing "blank/non-string entries warn"
-    (is (re-find #"non-empty string"
-                 (captured-warnings
-                  #(config/validate-claude-shared-paths ["ok" "" 5] "/x")))))
-  (testing "valid list of strings does not warn"
-    (is (= "" (captured-warnings
-               #(config/validate-claude-shared-paths ["skills" "notes/x.md"] "/x"))))))
-
 (deftest harness-args-accepts-every-harness
   (testing "each registry harness is accepted"
     (doseq [{:keys [subcommand]} harness/registry]
@@ -254,11 +241,6 @@
              (:playbooks (config/load-config project)))))))
 
 
-(deftest playbooks-written-as-a-map-warns
-  (is (str/includes? (captured-warnings #(config/validate-config {:playbooks {:source "~/pb"}} "/x/config.yaml"))
-                     "playbooks in /x/config.yaml must be a list")))
-
-
 (deftest subprocess-env-scrub-is-an-unknown-key
   (is (str/includes? (captured-warnings #(config/validate-config {:subprocess_env_scrub true} "/p/config.yaml"))
                      "Unknown config keys in /p/config.yaml: subprocess_env_scrub")))
@@ -405,16 +387,11 @@
                                        (str (name k) ": [/l]\n")))
                   k))))))
 
-(deftest a-string-harness-args-value-and-allowlist-merge-as-one-entry
+(deftest a-string-harness-args-value-merges-as-one-entry
   (is (= {:claude ["--g" "--p" "--l"]}
          (:harness_args (first (load-layered "harness_args:\n  claude: [--g]\n"
                                              "harness_args:\n  claude: --p\n"
-                                             "harness_args:\n  claude: [--l]\n")))))
-  (is (= [{:path "g" :reason "r"} "p.env" {:path "l" :reason "r"}]
-         (get-in (first (load-layered "detection:\n  allowlist: [{path: g, reason: r}]\n"
-                                      "detection:\n  allowlist: p.env\n"
-                                      "detection:\n  allowlist: [{path: l, reason: r}]\n"))
-                 [:detection :allowlist]))))
+                                             "harness_args:\n  claude: [--l]\n"))))))
 
 (deftest a-string-env-gives-one-env-arg-in-every-layer
   (doseq [[label layers] [["global" ["env: FOO=bar\n" nil nil]]
@@ -433,15 +410,6 @@
                           ["local" [nil nil "harness_args:\n  claude: --model x\n"]]]]
     (testing label
       (is (= ["--model x"] (get-in (first (apply load-layered layers)) [:harness_args :claude]))))))
-
-(deftest a-string-detection-allowlist-loads-as-one-entry
-  (doseq [[label layers] [["global" ["detection:\n  allowlist: secret.env\n" nil nil]]
-                          ["project" [nil "detection:\n  allowlist: secret.env\n" nil]]
-                          ["local" [nil nil "detection:\n  allowlist: secret.env\n"]]]]
-    (testing label
-      (let [[cfg warnings] (apply load-layered layers)]
-        (is (= ["secret.env"] (get-in cfg [:detection :allowlist])))
-        (is (= 1 (count (re-seq #"Invalid allowlist entry" warnings))))))))
 
 (deftest a-string-pi-packages-in-the-global-config-loads-as-one-entry
   (doseq [project-yaml [nil "mounts: [/p]\n"]]
@@ -517,8 +485,8 @@
      ["harness_args.claude" (fn [v] (str "harness_args:\n  claude: " v "\n")) "[--x]"]]))
 
 (def ^:private non-list-values
-  "[yaml-value shown-as] for values that are neither a string nor a list."
-  [["8080" "8080"] ["22:22" "1342"] ["1.5" "1.5"] ["true" "true"] ["{a: b}" "#ordered/map ([:a \"b\"])"]])
+  "[yaml shown-as] for values that are neither a string nor a list."
+  [["8080" "8080"] ["22:22" "1342"] ["1.5" "1.5"] ["true" "true"] ["{a: b}" "{a: b}"]])
 
 (deftest a-non-list-value-in-a-list-valued-key-stops-the-load-in-every-layer
   (doseq [[label yaml-fn list-yaml] list-valued-keys
@@ -564,18 +532,245 @@
   (is (not (str/includes? (str (load-refusal (fn [_] [nil "ports: true\n" nil]))) "unquoted")))
   (is (not (str/includes? (str (load-refusal (fn [_] [nil "mounts: 8080\n" nil]))) "unquoted"))))
 
-(deftest a-string-list-or-null-still-loads-in-every-list-valued-key
+(deftest a-string-list-or-null-still-loads-in-list-valued-keys
   (doseq [[label yaml-fn list-yaml] (conj list-valued-keys ["env" #(str "env: " % "\n") "[A=1]"])
-          v ["/p" list-yaml "null"]]
+          v ["/p" list-yaml "null"]
+          :when (not (and (= label "detection.allowlist") (= v "/p")))]
     (testing (str label " " v)
       (is (nil? (load-refusal (fn [_] ["pre_start: echo g\n" (yaml-fn v) nil])))))))
 
 (deftest docker-args-still-splits-a-string-on-whitespace
   (is (= ["--init" "--rm"] (:docker_args (first (load-layered nil "docker_args: \"--init --rm\"\n" nil))))))
 
-(deftest a-numeric-harness-args-key-error-names-the-file-and-the-key
-  (let [path (atom nil)
-        err (load-refusal (fn [paths] (reset! path (:project paths)) [nil "harness_args:\n  1: [x]\n" nil]))]
-    (is (str/includes? (str err) @path)))
+(deftest a-numeric-harness-args-key-warns-and-its-bad-value-stops-the-load
+  (let [[cfg warnings] (load-layered nil "harness_args:\n  1: [x]\n" nil)]
+    (is (= ["x"] (get-in cfg [:harness_args 1])))
+    (is (str/includes? warnings "Unknown harness names in "))
+    (is (str/includes? warnings "harness_args: 1")))
   (is (str/includes? (str (load-refusal (fn [_] [nil "harness_args:\n  1: 5\n" nil])))
                      "harness_args.1 in ")))
+
+
+;; A wrong-shaped value at any level stops the load
+
+(def ^:private wrong-shapes
+  "[yaml expected] for each wrong shape the load refuses; expected is the
+   error after the file path."
+  [["- a\n" " must be a map of settings, got [a]"]
+   ["5\n" " must be a map of settings, got 5"]
+   ["abc\n" " must be a map of settings, got abc"]
+   ["extends: {a: b}\n" " must be global or none, got {a: b}"]
+   ["harness_args: 5\n" " must be a map of Harness names to arguments, got 5"]
+   ["harness_args: true\n" " must be a map of Harness names to arguments, got true"]
+   ["detection: true\n" " must be a map, got true"]
+   ["detection:\n  enabled: [a]\n" " must be true or false, got [a]"]
+   ["detection:\n  enabled: {a: b}\n" " must be true or false, got {a: b}"]
+   ["detection:\n  custom_patterns:\n    '*.k': true\n" " must be a severity string or a map, got true"]
+   ["detection:\n  allowlist: [{path: true, reason: r}]\n" " must be a string, got true"]
+   ["detection:\n  allowlist: [{path: {a: b}, reason: r}]\n" " must be a string, got {a: b}"]
+   ["env:\n  FOO: [[a, b]]\n" " must be a string, number, boolean or null, got [[a, b]]"]
+   ["env:\n  5: x\n" " must be a variable name, got 5"]
+   ["env:\n  ON: x\n" " must be a variable name, got true (YAML reads an unquoted yes, no, on or off as true or false; quote it)"]
+   ["env:\n  ~: x\n" " must be a variable name, got null"]
+   ["mounts: [2024-01-01]\n" " must be a string, got '2024-01-01' (YAML reads an unquoted date as a timestamp; quote it)"]
+   ["update_check:\n  enabled: [a]\n" " must be true or false, got [a]"]
+   ["update_check:\n  enabled: {a: b}\n" " must be true or false, got {a: b}"]
+   ["claude_isolation: true\n" " must be a string, got true"]
+   ["claude_isolation: {a: b}\n" " must be a string, got {a: b}"]
+   ["security_profile: true\n" " must be a string, got true"]
+   ["security_profile: [a]\n" " must be a string, got [a]"]
+   ["extends: 5\n" " must be global or none, got 5"]
+   ["extends: nonee\n" " must be global or none, got nonee"]
+   ["extends: [none]\n" " must be global or none, got [none]"]
+   ["harness_args: abc\n" " must be a map of Harness names to arguments, got abc"]
+   ["harness_args: [a]\n" " must be a map of Harness names to arguments, got [a]"]
+   ["harness_args:\n  claude: [~]\n" " must be a string, got null"]
+   ["harness_args:\n  claude: [{a: b}]\n" " must be a string, got {a: b}"]
+   ["harness_args:\n  claude: [[a, b]]\n" " must be a string, got [a, b]"]
+   ["detection: 5\n" " must be a map, got 5"]
+   ["detection: [a]\n" " must be a map, got [a]"]
+   ["detection:\n  enabled: \"off\"\n" " must be true or false, got 'off'"]
+   ["detection:\n  enabled: 1\n" " must be true or false, got 1"]
+   ["detection:\n  custom_patterns: [a]\n" " must be a map of glob to severity, got [a]"]
+   ["detection:\n  custom_patterns: abc\n" " must be a map of glob to severity, got abc"]
+   ["detection:\n  custom_patterns:\n    '*.k': 5\n" " must be a severity string or a map, got 5"]
+   ["detection:\n  custom_patterns:\n    '*.k': ~\n" " must be a severity string or a map, got null"]
+   ["detection:\n  custom_patterns:\n    '*.k': [high]\n" " must be a severity string or a map, got [high]"]
+   ["detection:\n  custom_patterns:\n    '*.k': {severity: 5}\n" " must be a string, got 5"]
+   ["detection:\n  allowlist: [abc]\n" " must be a map with path and reason, got abc"]
+   ["detection:\n  allowlist: [~]\n" " must be a map with path and reason, got null"]
+   ["detection:\n  allowlist: [[a]]\n" " must be a map with path and reason, got [a]"]
+   ["detection:\n  allowlist: [{reason: r}]\n" " must be a map with path and reason, got {reason: r}"]
+   ["detection:\n  allowlist: [{path: 5, reason: r}]\n" " must be a string, got 5"]
+   ["detection:\n  allowlist: [{path: [a], reason: r}]\n" " must be a string, got [a]"]
+   ["env: [~]\n" " must be a string, got null"]
+   ["env: [{a: b}]\n" " must be a string, got {a: b}"]
+   ["env: [[a, b]]\n" " must be a string, got [a, b]"]
+   ["env:\n  FOO: [a]\n" " must be a string, number, boolean or null, got [a]"]
+   ["env:\n  FOO: {a: b}\n" " must be a string, number, boolean or null, got {a: b}"]
+   ["mounts: [~]\n" " must be a string, got null"]
+   ["mounts: [{a: b}]\n" " must be a string, got {a: b}"]
+   ["mounts: [[a, b]]\n" " must be a string, got [a, b]"]
+   ["ports: [~]\n" " must be a string, got null"]
+   ["ports: [{a: b}]\n" " must be a string, got {a: b}"]
+   ["ports: [[a, b]]\n" " must be a string, got [a, b]"]
+   ["docker_args: [~]\n" " must be a string, got null"]
+   ["docker_args: [{a: b}]\n" " must be a string, got {a: b}"]
+   ["docker_args: [[a, b]]\n" " must be a string, got [a, b]"]
+   ["claude_shared_paths: [~]\n" " must be a non-empty string, got null"]
+   ["claude_shared_paths: [\" \"]\n" " must be a non-empty string, got ' '"]
+   ["claude_shared_paths: [{a: b}]\n" " must be a non-empty string, got {a: b}"]
+   ["claude_shared_paths: [[a]]\n" " must be a non-empty string, got [a]"]
+   ["pi_packages: [~]\n" " must be a non-empty string, got null"]
+   ["pi_packages: [\"\"]\n" " must be a non-empty string, got ''"]
+   ["pi_packages: [{a: b}]\n" " must be a non-empty string, got {a: b}"]
+   ["pi_packages: [[a]]\n" " must be a non-empty string, got [a]"]
+   ["pre_start: 5\n" " must be a string or a list of strings, got 5"]
+   ["pre_start: true\n" " must be a string or a list of strings, got true"]
+   ["pre_start: {a: b}\n" " must be a string or a list of strings, got {a: b}"]
+   ["pre_start: [{a: b}]\n" " must be a string, got {a: b}"]
+   ["pre_start: [[a, b]]\n" " must be a string, got [a, b]"]
+   ["resources: 5\n" " must be a map, got 5"]
+   ["resources: [a]\n" " must be a map, got [a]"]
+   ["resources:\n  memory: true\n" " must be a string or an integer, got true"]
+   ["resources:\n  memory: 1.5\n" " must be a string or an integer, got 1.5"]
+   ["resources:\n  cpus: [a]\n" " must be a string or a number, got [a]"]
+   ["resources:\n  cpus: true\n" " must be a string or a number, got true"]
+   ["claude_isolation: 5\n" " must be a string, got 5"]
+   ["claude_isolation: [project]\n" " must be a string, got [project]"]
+   ["security_profile: 5\n" " must be a string, got 5"]
+   ["security_profile: {a: b}\n" " must be a string, got {a: b}"]
+   ["update_check: abc\n" " must be true, false or a map, got abc"]
+   ["update_check: 5\n" " must be true, false or a map, got 5"]
+   ["update_check: [a]\n" " must be true, false or a map, got [a]"]
+   ["update_check:\n  enabled: abc\n" " must be true or false, got abc"]
+   ["update_check:\n  interval_days: abc\n" " must be a positive integer, got abc"]
+   ["update_check:\n  interval_days: 0\n" " must be a positive integer, got 0"]
+   ["update_check:\n  interval_days: true\n" " must be a positive integer, got true"]])
+
+(deftest a-wrong-shaped-value-stops-the-load-in-every-layer
+  (doseq [[yaml expected] wrong-shapes
+          [layer place] [[:global [:v nil nil]] [:project [nil :v nil]] [:local [nil nil :v]]]]
+    (testing (str (pr-str yaml) " " layer)
+      (let [file (atom nil)
+            err (str (load-refusal (fn [paths]
+                                     (reset! file (get paths layer))
+                                     (mapv #(when (= :v %) yaml) place))))]
+        (is (str/includes? err (str @file expected)) err)
+        (is (not (str/includes? err "Invalid YAML")))
+        (is (not (str/includes? err "#ordered")))))))
+
+(deftest a-wrong-shaped-error-names-the-key-path
+  (doseq [[yaml label] [["detection:\n  custom_patterns:\n    '*.k': {severity: 5}\n" "detection.custom_patterns.'*.k'.severity in "]
+                        ["env:\n  5: x\n" "env key in "]
+                        ["harness_args:\n  'claude entry': [~]\n" "harness_args.claude entry entry in "]
+                        ["detection:\n  allowlist: [{path: 5, reason: r}]\n" "path of a detection.allowlist entry in "]
+                        ["env:\n  FOO: [a]\n" "env.FOO in "]
+                        ["harness_args:\n  claude: [~]\n" "harness_args.claude entry in "]
+                        ["mounts: [~]\n" "mounts entry in "]
+                        ["update_check:\n  interval_days: abc\n" "update_check.interval_days in "]]]
+    (testing label
+      (is (str/includes? (str (load-refusal (fn [_] [nil yaml nil]))) label)))))
+
+(deftest every-wrong-shaped-value-in-a-file-is-reported-in-one-error
+  (let [err (str (load-refusal (fn [_] [nil "mounts: [~]\nresources: 5\n" nil])))]
+    (is (str/includes? err "mounts entry in "))
+    (is (str/includes? err "resources in "))))
+
+(deftest a-wrong-shaped-value-in-the-global-config-stops-load-yaml-config
+  (with-configs "resources: 5\n" nil
+    (fn [_ home]
+      (let [path (str (fs/path home ".aishell" "config.yaml"))
+            {:keys [error]} (exit-outcome config/load-yaml-config path)]
+        (is (str/includes? (str error) (str "resources in " path " must be a map, got 5")))))))
+
+(deftest a-number-entry-or-env-value-still-loads
+  (let [[cfg] (load-layered nil "docker_args: [--cpus, 2]\nenv: {N: 5}\npre_start: [echo, 5]\n" nil)]
+    (is (= ["--cpus" 2] (:docker_args cfg)))
+    (is (= ["-e" "N=5"] (vec (#'docker-run/build-env-args (:env cfg)))))
+    (is (= "echo && 5" (:pre_start cfg)))))
+
+(deftest an-empty-comment-only-or-null-file-loads-as-no-settings
+  (doseq [yaml ["" "# nothing\n" "~\n"]]
+    (testing (pr-str yaml)
+      (is (nil? (load-refusal (fn [_] [nil yaml nil]))))
+      (is (= ["/g"] (:mounts (first (load-layered "mounts: [/g]\n" yaml nil))))))))
+
+(deftest an-unknown-key-warns-at-every-level
+  (doseq [[yaml warning] [["foo: 1\n" "Unknown config keys in "]
+                          ["5: x\n" "Unknown config keys in "]
+                          ["resources:\n  swap: 1g\n" "Unknown resources keys in "]
+                          ["detection:\n  enable: false\n" "Unknown detection keys in "]
+                          ["detection:\n  enabld: ~\n" "Unknown detection keys in "]
+                          ["detection:\n  allowlist: [{path: a, reason: r, note: n}]\n" "Unknown detection.allowlist entry keys in "]
+                          ["detection:\n  custom_patterns:\n    '*.k': {severity: high, sev: low}\n" "Unknown detection.custom_patterns.'*.k' keys in "]]]
+    (testing yaml
+      (let [[_ warnings] (load-layered nil yaml nil)]
+        (is (str/includes? warnings warning) warnings))))
+  (testing "update_check, in the Global config"
+    (let [[cfg warnings] (load-layered "update_check:\n  enabeld: false\n" nil nil)]
+      (is (some? cfg))
+      (is (str/includes? warnings "Unknown update_check keys in ")))))
+
+(deftest a-non-string-top-level-key-warns-as-yaml
+  (let [[cfg warnings] (load-layered nil "5: x\nmounts: [/p]\n" nil)]
+    (is (= ["/p"] (:mounts cfg)))
+    (is (str/includes? warnings "config.yaml: 5\n"))))
+
+(deftest an-unknown-severity-string-warns-in-either-form
+  (doseq [yaml ["detection:\n  custom_patterns:\n    '*.k': hihg\n"
+                "detection:\n  custom_patterns:\n    '*.k': {severity: hihg}\n"]]
+    (testing yaml
+      (let [[cfg warnings] (load-layered nil yaml nil)]
+        (is (some? cfg))
+        (is (str/includes? warnings "Invalid severity in "))
+        (is (str/includes? warnings "custom pattern '*.k': hihg"))))))
+
+(deftest a-null-claude-isolation-loads-without-a-warning
+  (let [[cfg warnings] (load-layered nil "claude_isolation: ~\n" nil)]
+    (is (= :shared (config/resolve-claude-isolation cfg)))
+    (is (= "" warnings))))
+
+(deftest update-check-true-loads
+  (is (nil? (load-refusal (fn [_] ["update_check: true\n" nil nil])))))
+
+(deftest a-null-detection-enabled-leaves-detection-on
+  (is (not (contains? (:detection (first (load-layered nil "detection:\n  enabled: ~\n" nil))) :enabled))))
+
+(deftest a-yaml-value-prints-as-flow-yaml
+  (is (= "{a: b}" (#'config/yaml-value (array-map :a "b"))))
+  (is (= "[[a, b]]" (#'config/yaml-value [["a" "b"]])))
+  (is (= "5" (#'config/yaml-value 5)))
+  (is (= "abc" (#'config/yaml-value "abc")))
+  (is (= "null" (#'config/yaml-value nil)))
+  (is (= "\"a\\nb\"" (#'config/yaml-value "a\nb")))
+  (testing "a long or deep value is cut"
+    (is (= "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, '...']" (#'config/yaml-value (range 100))))
+    (is (= "[[['...']]]" (#'config/yaml-value [[[[["x"]]]]])))
+    (is (= 203 (count (#'config/yaml-value (apply str (repeat 500 "x"))))))))
+
+(deftest a-yaml-alias-bomb-is-refused-quickly
+  (let [levels (for [i (range 1 12)]
+                 (str "x" i ": &a" i " [" (str/join ", " (repeat 4 (str "*a" (dec i)))) "]\n"))
+        yaml (str "x0: &a0 [x, x, x, x]\n" (str/join levels) "mounts: [*a11]\n")
+        start (System/currentTimeMillis)
+        err (str (load-refusal (fn [_] [nil yaml nil])))]
+    (is (str/includes? err "mounts entry in "))
+    (is (< (count err) 2000))
+    (is (< (- (System/currentTimeMillis) start) 10000))))
+
+(deftest a-number-entry-in-claude-shared-paths-or-pi-packages-loads-as-a-string
+  (let [[cfg] (load-layered "pi_packages: [5]\n" "claude_shared_paths: [5, true]\n" nil)]
+    (is (= ["5"] (:pi_packages cfg)))
+    (is (= ["5" "true"] (:claude_shared_paths cfg)))))
+
+(deftest a-number-reason-loads
+  (is (nil? (load-refusal (fn [_] [nil "detection:\n  allowlist: [{path: a, reason: 5}]\n  custom_patterns:\n    '*.k': {severity: high, reason: 5}\n" nil])))))
+
+(deftest a-string-detection-allowlist-stops-the-load-in-every-layer
+  (doseq [place [["detection:\n  allowlist: secret.env\n" nil nil]
+                 [nil "detection:\n  allowlist: secret.env\n" nil]
+                 [nil nil "detection:\n  allowlist: secret.env\n"]]]
+    (testing (pr-str place)
+      (is (str/includes? (str (load-refusal (fn [_] place)))
+                         "must be a map with path and reason, got secret.env")))))

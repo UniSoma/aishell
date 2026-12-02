@@ -365,6 +365,7 @@ extends: none
 **Notes:**
 - Valid only in project config (`.aishell/config.yaml`)
 - The global config (`~/.aishell/config.yaml`) ignores this key
+- Any value other than `global` or `none`, such as the typo `nonee`, stops aishell with an error naming the file, the global config included
 - See [Config Inheritance](#config-inheritance-extends) for merge behavior
 
 ---

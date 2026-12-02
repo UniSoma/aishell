@@ -1,35 +1,36 @@
 ---
 id: aix-01m8v9kw9gvp
 title: A wrong-shaped value in any config key crashes, misleads or loads silently
-status: open
+status: closed
 type: bug
 priority: 1
 mode: afk
 created: '2026-12-02T11:53:08.144116215Z'
-updated: '2026-12-02T13:44:58.233991247Z'
+updated: '2026-12-02T14:09:25.914059694Z'
+closed: '2026-12-02T14:09:25.914059694Z'
 tags:
 - settled
 acceptance:
 - title: Every table row whose intended outcome is refused stops load-config with exit 1 in the Global, Project and Local config alike, with `<key path> in <file> must be <shape>, got <value>`; a test in aishell.config-test covers each row and layer
-  done: false
+  done: true
 - title: 'A refused value prints as flow-style YAML (`{a: b}`, `[[a, b]]`, `5`, `abc`), never pr-str, including aix-01m8v4x1k96w''s existing list refusals; an integer ports value keeps the quote hint'
-  done: false
+  done: true
 - title: A null, map or nested-list entry in mounts, ports, docker_args, pre_start, env, harness_args.<h>, claude_shared_paths, pi_packages or detection.allowlist is refused at load; a number or boolean entry still loads as a string
-  done: false
+  done: true
 - title: extends set to a string other than global or none is refused at load
-  done: false
+  done: true
 - title: 'An unknown key warns at the top level and under resources, harness_args, detection, update_check, a detection.allowlist entry and a custom pattern map; a non-string key such as `5: x` warns, shown as YAML, without a crash'
-  done: false
+  done: true
 - title: A whole config file that is a list, scalar or string is refused at load as not a map of settings; an empty, comment-only or `~` file loads as no settings
-  done: false
+  done: true
 - title: 'An unknown severity string in a custom_patterns value warns as the map form does; claude_isolation null loads without a warning; update_check: true loads as enabled'
-  done: false
+  done: true
 - title: 'Every value accepted at HEAD keeps loading and merging as before: the existing config tests pass unchanged apart from the YAML value format and the removed dead branches'
-  done: false
+  done: true
 - title: docs/CONFIGURATION.md lines the fix makes false are corrected and CHANGELOG has a Fixed entry under Unreleased
-  done: false
+  done: true
 - title: The sweep probe rerun after the fix shows no crash, misleading or silent outcome for any row the table marks refused or warn
-  done: false
+  done: true
 ---
 
 ## Description
@@ -133,4 +134,17 @@ Door sweep (the slice adds an ingress rule: what a config file may hold before a
 - Where the check lives: `load-yaml-config`, before `normalize-config-lists`, where aix-01m8v4x1k96w's `list-value-errors` already sits; the code fixes the site, every door passes through it.
 - Mechanism: a check, not a mechanism, since the input is a file the user writes; one spec drives the check and `known-keys`, so a new key cannot skip it.
 
+## Notes
 
+**2026-12-02T14:05:10.964620052Z**
+
+Proposed amendments found while landing (code follows the Decisions; the record needs these corrections):
+- Table rows "claude_shared_paths entry | number, map, nested list | refused" and "pi_packages entry | number, ... | refused": the refine at 13:43Z filled these from "open decision on entries" too widely. Decision 1 (option A, "refuse every non-scalar or null entry") and its line "A number or boolean entry is still turned into a string" stringify a number or boolean entry; the code does that and refuses null, map, nested-list and blank entries. AC3 already says so.
+- Table row "update_check | ... map with unknown keys | refused" contradicts Decision 3; the code warns, per Decision 3.
+- Door sweep cost field: "one walk over the parsed document, linear in its size" was false for YAML aliases (a 363-byte file expanded to a 61 MB error). The printed value is now cut to print-limits (10 items, depth 3, 200 characters); the walk itself only follows spec structure and list entries, so the cost is linear in the file's written entries.
+- Brought inside the slice under the settled rule "a wrong-shaped value is refused at load": a non-string env map key (`env: {5: x}`, `ON: x`, `~: x`) crashed build-env-args at launch and is now refused; an unquoted date is refused with a quote hint; allowlist and custom pattern `reason`/`description` take any scalar.
+- A null detection.enabled now counts as unset (detection on), per the settled "a null value is no value"; at HEAD it turned detection off.
+
+**2026-12-02T14:09:25.914059694Z**
+
+Config files are checked against one shape spec at load: a wrong-shaped value at any level stops aishell with an error naming the key path, the file and the value as flow YAML; unknown keys warn at every level; docs, CHANGELOG and tests updated.

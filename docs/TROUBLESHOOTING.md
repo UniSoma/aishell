@@ -323,8 +323,7 @@ sudo aishell setup --with-claude
    ```yaml
    mounts:
      - /absolute/path/to/data
-     - source: $HOME/.secrets
-       target: /secrets
+     - $HOME/.secrets:/secrets
    ```
 
 2. **Common issues:**
@@ -346,8 +345,8 @@ sudo aishell setup --with-claude
    ```
 
 5. **Check syntax:**
-   - Short form: `- /path/to/mount` (mounted at same path in container)
-   - Long form: `source:` and `target:` on separate lines
+   - Source-only: `- /path/to/mount` (mounted at same path in container)
+   - Source:Dest: `- /host/path:/container/path`, with `:ro` after it for read-only
 
 ### Symptom: "Permission denied" on mounted files
 
@@ -405,8 +404,7 @@ If you still see warnings:
    ```yaml
    # In .aishell/config.yaml
    mounts:
-     - source: ~/.gitconfig
-       target: /home/dev/.gitconfig
+     - ~/.gitconfig:/home/dev/.gitconfig
    ```
 
    Mounting host gitconfig causes the safe.directory entry to be written to your **host** file.
