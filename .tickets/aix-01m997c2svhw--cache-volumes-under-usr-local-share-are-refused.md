@@ -6,7 +6,7 @@ type: bug
 priority: 1
 mode: afk
 created: '2026-12-07T21:43:17.563766286Z'
-updated: '2026-12-07T22:54:51.079370965Z'
+updated: '2026-12-07T23:59:25.487108085Z'
 tags:
 - security
 acceptance:
@@ -16,9 +16,13 @@ acceptance:
   done: false
 - title: Under /usr/local/share the exception applies only to docker_args named volumes (-v/--volume name:dest, --mount type=volume with a volume-name source and no volume-opt, read at dst, destination or target) and tmpfs (--tmpfs, --mount type=tmpfs)
   done: false
-- title: CONFIGURATION.md, ARCHITECTURE.md, CHANGELOG.md [5.0.0] and CONTEXT.md (where it lists paths) describe the exception
+- title: CONFIGURATION.md, ARCHITECTURE.md, CHANGELOG.md [5.0.0] and CONTEXT.md (where it lists paths) describe the exception, the volume-opt/volume-driver refusals and the start-time volume check
   done: false
 - title: 'Host folders stay refused at /usr/local/share: -v /etc:/usr/local/share/m2, a -v source of ~, . or a relative path, config mounts "/etc:/usr/local/share/m2", --mount type=bind, and --mount type=volume with volume-opt'
+  done: false
+- title: Every docker_args --mount with a volume-opt or volume-driver field, and --volume-driver in every spelling, is a Refused entry wherever it mounts
+  done: false
+- title: At start, each named volume a docker_args -v/--volume or --mount puts at or under /usr/local/share is inspected on the host; a driver other than local or any driver option stops the start with an error naming the volume and why; a missing volume passes; tests stub the docker call
   done: false
 links:
 - aix-01m98dm4zkj4
@@ -91,7 +95,25 @@ Class sweep:
 - Mechanism: the refusal admits only Docker-managed storage at /usr/local/share.
 - Siblings: the five chown -R targets (bbin, m2, gitlibs, clojure-config, deps.clj): in, a host folder can no longer sit there. /etc/sudoers.d/developer and other /etc writes: out, /etc stays refused. Writes under ~: out, the `in_mount` rule from aix-01m98dm4zkj4 skips mount points. User-side lines 620, 666, 776: out, not root.
 
-#### Open decision: a named volume's options come from wherever Docker created it (found at landing, 2026-12-07)
+#### Settled: a named volume's options come from wherever Docker created it (found at landing, 2026-12-07)
+
+Settled by the user ("(a2)", user, 2026-12-07T23:48Z): option (a2) below.
+- A docker_args `--mount` with a `volume-opt` or `volume-driver` field (key read in any case) and the `--volume-driver` flag are Refused entries wherever they mount, under every Security profile; `--unsafe-docker-args` lets them through with a warning, as it does every Refused entry.
+- At start, aishell runs `docker volume inspect` on the host for each named volume a docker_args `-v`/`--volume` or `--mount` of type volume puts at or under /usr/local/share, and refuses one that is not a plain local volume: a driver other than `local`, or any driver option (the local driver's options are `type`, `o` and `device`). The error names the volume and why. A volume that does not exist yet passes: this start creates it plain local, since config can no longer pass options. A Harness has no Docker socket, so it cannot change a volume between the check and the start.
+- Assumed: the inspect call lives in `aishell.docker.volume` (`inspect-volume`); the volume names, the reading of an inspect result and the check itself live in `aishell.validation` (`check-cache-volumes!`, which takes the inspect function); `build-docker-args-internal` runs it right after the Refused-entry check, so the shell, Harness launches, `exec` and the VSCode Sandbox all get it, before anything writes to the host. An inspect that fails for a reason other than a missing volume stops the start, `--unsafe-docker-args` or not. `--unsafe-docker-args` lets a refused volume through with a warning. `aishell check` reads config only and does not run the inspect.
+
+#### Open decision: root's chown reaches any existing plain local volume (found at landing, 2026-12-07)
+
+The cold skeptic found that the rule admits every existing plain local volume at /usr/local/share, and root's `chown -R` in `root_setup` (CAP_CHOWN is kept under `strict`) then hands the whole volume to the Sandbox user. Docker-managed data that is not a cache gets handed over too. Input: a project's compose file has a volume `myproj_pgdata` (Postgres data, uid 999, mode 0700). Under `strict` the Harness writes `docker_args: ["-v", "myproj_pgdata:/usr/local/share/m2"]` into the project config; the entry passes `refused-entries`, `docker volume inspect` shows `{"Driver":"local","Options":null}`, so the start passes, and root chowns the database to the host user. Before /usr/local/share was opened, the Harness could mount such a volume elsewhere but not read its 0700 files. The (a) and (a2) decisions admitted named volumes to keep root writes out of host folders; this case, another container's Docker-managed data, was not in view.
+
+Options:
+- (L) aishell creates each missing cache volume itself before `docker run`, with a label such as `aishell.cache=true`, and refuses an existing volume under /usr/local/share without that label. Closes the class for Docker-managed data and the check-to-start gap for a missing volume. Cost: existing cache volumes, such as the user's `weave-m2` and `weave-gitlibs`, must be removed once (`docker volume rm`) and refill on use; the error says so.
+- (e) The entrypoint's chown changes only files the image's build user owns (`chown -R --from=<build uid>:<build gid>`). Another container's files under other uids stay as they are. Cost: entrypoint change, Foundation image rebuild; files of the build uid in a foreign volume are still handed over.
+- (b) Revisit the rejected (b): the chown skips mount points (image rebuild; named volumes stay uid 1000, not writable for other host uids).
+- (c) Land as is and accept that a Harness under `strict` can get any existing plain local volume it can name handed to the host user.
+
+Recommended: (L). It keeps the entrypoint and image unchanged, keeps the user's entries working after one `docker volume rm`, and makes "root's chown under /usr/local/share touches only storage aishell made for a cache" true.
+- Rejected: (a1), (b) the chown skips mount points, (c) land as is.
 
 The check reads `volume-opt` only on the mount that sits under /usr/local/share. Docker creates a named volume once, with the options of the first mount or `docker volume create` that names it, and every later mount of that name gets the same volume. So this config passes the check and puts host /etc at /usr/local/share/m2, where root's `chown -R` hands it to the host user:
 
@@ -124,3 +146,11 @@ Decision settled by the user, 2026-12-07T22:45Z, in the user's words: "a". Optio
 **2026-12-07T22:54:51.079370965Z**
 
 Set aside at step 5 (fix what came back), 2026-12-07: the cold skeptic found that a named volume created with volume-opt by another mount, an earlier start or the host passes the check at /usr/local/share (see the open decision under Decisions); a security finding against lines the diff adds blocks the close. Kept work: wip/land/land-aix-01m997c2svhw.patch, which git apply --check accepts at da6eeb7. Resume from step 5 once the decision is settled. Also found, outside this ticket: (1) a symlink in the project used as a mount destination gets past the lexical system-path check; (2) root's touch/chown of /tmp/aishell.entrypoint-done follows a symlink when a host folder is mounted at /tmp; (3) a .git file the Harness writes can make aishell mount another host repo's git dir read-write.
+
+**2026-12-07T23:50:28.442101336Z**
+
+Decision settled by the user, 2026-12-07T23:48Z, in the user's words: "(a2)". Option (a2): refuse volume-opt, volume-driver and --volume-driver in config wherever they appear; at start, docker volume inspect each named volume headed under /usr/local/share and refuse one that is not a plain local volume (driver not local, or any option). A missing volume passes. Rejected (a1), (b), (c). Criteria 6 and 7 added, 4 widened. Tagged settled. Resuming the set-aside landing from step 5 with wip/land/land-aix-01m997c2svhw.patch, widened to the (a2) code.
+
+**2026-12-07T23:59:25.487108085Z**
+
+Set aside at step 5 (fix what came back), 2026-12-07: the cold skeptic found that root's chown -R under /usr/local/share hands any existing plain local volume (another container's data, e.g. a Postgres volume) to the Sandbox user; a security finding against lines the diff adds blocks the close, and the (a2) decision did not foresee it. Open decision recorded under Decisions; settled tag removed. Kept work: wip/land/land-aix-01m997c2svhw.patch (patch from the earlier (a) set-aside plus the (a2) code: volume-opt/volume-driver/--volume-driver refused, start-time docker volume inspect via validation/check-cache-volumes! and volume/inspect-volume, docs; review and depth fixes applied; focused tests validation, docker.run, docker.volume, config, check and clj-kondo pass on it). git apply --check accepts it at f9eacd1. Resume from step 5 once the decision is settled. Context-review draft for a Cache volume glossary entry: wip/land/land-aix-01m997c2svhw-CONTEXT.md.draft (needs the user). Other open items: docs/DEVELOPMENT.md:106 module line for docker/volume.clj does not name inspect-volume.

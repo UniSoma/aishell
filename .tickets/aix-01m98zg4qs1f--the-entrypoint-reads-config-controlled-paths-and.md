@@ -6,7 +6,7 @@ type: bug
 priority: 2
 mode: hitl
 created: '2026-12-07T19:25:42.009101731Z'
-updated: '2026-12-07T19:55:05.192449955Z'
+updated: '2026-12-07T23:59:25.712635288Z'
 tags:
 - security
 links:
@@ -55,4 +55,8 @@ Any further way in that a refine of aix-01m98dm4zkj4 finds is added to this list
 
 Container-side checks (the Harness uid under `strict`, a planted symlink left untouched by root) need Docker on the host.
 
+## Notes
 
+**2026-12-07T23:59:25.712635288Z**
+
+New detail from the aix-01m997c2svhw landing's cold skeptic (2026-12-07): besides the /tmp/aishell.entrypoint-done symlink, root_setup runs rm -f /tmp/aishell.entrypoint-done /tmp/pre-start.done /tmp/pre-start.failed and rm -f /tmp/bbin* as root, and as_root_clean touch /tmp/pre-start.done; with a config host folder mounted at /tmp (not refused), root deletes host files named bbin* there. Closing rule is the one this ticket needs: refuse /tmp as a mount destination, or skip root's /tmp steps when /tmp is a mount point (or drop root before them).
