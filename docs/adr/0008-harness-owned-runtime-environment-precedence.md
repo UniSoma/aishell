@@ -60,6 +60,8 @@ the user had already solved the problem by hand.
 - **Telemetry opt-outs are out of scope.** They are a separate policy decision
   about what leaves a Sandbox, not about who owns the installed version.
 
+**Addendum (aix-01m98dm4zkj4):** aishell's entrypoint inputs (`LOCAL_UID`, `LOCAL_GID`, `LOCAL_HOME`, `AISHELL_PLAYBOOK_LINKS`, `AISHELL_CLAUDE_ADD_DIR`) are emitted after `docker_args`, just before the image, so no config value sets an input the root entrypoint reads. `docker_args` stays the last word for every other name: `config env < harness :runtime-env < docker_args < entrypoint inputs`.
+
 ## Consequences
 
 - `DISABLE_AUTOUPDATER=1` is no longer set in Sandboxes without Claude Code.
