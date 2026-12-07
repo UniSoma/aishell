@@ -1,78 +1,126 @@
 ---
 id: aix-01m98dm4zkj4
-title: Config can run the Harness as root under strict through LOCAL_UID or --entrypoint
+title: Config can run the Harness as root under strict through entrypoint inputs, docker_args, env names and mounts
 status: open
 type: bug
 priority: 2
 mode: afk
 created: '2026-12-07T14:13:18.962920201Z'
-updated: '2026-12-07T19:25:47.311158413Z'
+updated: '2026-12-07T19:32:34.285348355Z'
 tags:
-- needs-triage
+- settled
+- security
 links:
 - aix-01m98z2ksptz
 - aix-01m98z2m2wdx
 - aix-01m98zg4qs1f
+acceptance:
+- title: Config env (map and list) and docker_args -e/--env setting LOCAL_UID=0 leave the host uid as the last LOCAL_UID on the argv; the same holds for LOCAL_GID, LOCAL_HOME, AISHELL_PLAYBOOK_LINKS and AISHELL_CLAUDE_ADD_DIR, and the image tag stays the last token
+  done: false
+- title: docker_args --entrypoint, --env-file and --health-cmd, with = and as two tokens, are refused under default and strict
+  done: false
+- title: A docker_args token docker run would read as the image or its command, and a -- token, are refused; flags with values, grouped short flags and no-value flags such as --init pass
+  done: false
+- title: Env names starting with AISHELL_ or LD_, BASH_ENV, ENV, SHELLOPTS, BASHOPTS and BASH_FUNC_* are refused in config env map and list form and in docker_args -e, --env, --env=, -eNAME= and grouped short flags
+  done: false
+- title: Destinations at, under or above /etc, /usr, /bin, /sbin, /lib, /lib32, /lib64, /libx32 are refused in mounts, -v/--volume, --mount (dst, destination, target) and --tmpfs, after lexical normalization
+  done: false
+- title: --unsafe-docker-args lets each new refused entry through with one warning each; --unsafe does not; aishell check reports them as failures
+  done: false
+- title: 'Ordinary config keeps working: env FOO, docker_args --cpus 2 -e BAR=1, --hostname, --tmpfs /tmp, mounts under ~ and the project'
+  done: false
+- title: The entrypoint runs its root steps in a subshell with a cleaned environment and the fixed PATH, calls /usr/local/bin/gosu by path, and keeps the original environment for pre_start and the final exec
+  done: false
+- title: The entrypoint's root chowns and writes under ~ and in the --add-dir folder skip mount points (the ~/.local chown prunes them), and the writes the user can make run as the user through gosu; a fixture test of the mount-point helper shows mount points and their ancestors detected
+  done: false
+- title: The aishell ps probe runs /bin/sh with -e PATH set to the fixed PATH
+  done: false
+- title: CONTEXT.md Refused entry carries the approved text verbatim; CONFIGURATION.md, ARCHITECTURE.md and CHANGELOG describe the new refusals and the ordering
+  done: false
 ---
 
 ## Description
 
-Under the `strict` security profile, a config file can make the Harness run as root. ADR 0006 says "Config can add restrictions, never relax them", and `strict` is the profile meant to deny root. Found in a pre-push review and left out of that range, because the cause predates it.
+Under the `strict` Security profile, a config file can make the Harness run as root, or make the root entrypoint act on a path or a program the config chose. ADR 0006 says "Config can add restrictions, never relax them", and `strict` is the profile meant to deny root. Anything that can write a config file the start reads can trigger it, including a Harness that writes the Project config or the Local config inside the read-write project mount, and gets root at the next start. Under `default` the user already has passwordless sudo, so nothing is gained there, but every refusal below applies under every Security profile.
 
-### What fails
+### What fails today (aishell@495c3bf)
 
-The entrypoint runs as root and reads the Sandbox user's identity from `LOCAL_UID`, `LOCAL_GID` and `LOCAL_HOME`. aishell emits those three early on the docker argv, and config values come after them. Docker keeps the last `-e` for a name, so a later `LOCAL_UID=0` wins.
+- aishell emits `LOCAL_UID`, `LOCAL_GID` and `LOCAL_HOME` first on the docker argv; config `env` and `docker_args -e` come later and win. With `LOCAL_UID=0` the entrypoint ends in `exec gosu 0:0`, and the Harness runs as root with the capabilities `strict` keeps.
+- `AISHELL_PLAYBOOK_LINKS` and `AISHELL_CLAUDE_ADD_DIR` come after config `env` only when aishell uses them, and always before `docker_args`. `env: {AISHELL_CLAUDE_ADD_DIR: /}` makes the root entrypoint run `chown -hR` on `/`.
+- `docker_args` may carry `--entrypoint` (skips gosu), `--env-file`, `--health-cmd` (runs as root), and positional tokens that become the image or its command.
+- Config `env` and `docker_args -e` may set names bash and the dynamic loader read when the root entrypoint starts (`BASH_ENV`, `LD_PRELOAD`, ...), and `PATH` and the like, which the entrypoint's root steps use.
+- `mounts`, `-v`, `--mount` and `--tmpfs` may put a destination over `/usr` or `/etc`, where the entrypoint, gosu and the loader's files live.
+- The entrypoint's root `chown -R` of `~/.local` and its other root writes under `~` follow config and Harness config mounts, so `mounts: ["/etc:~/.local/x"]` hands host `/etc` to the Sandbox user.
+- `aishell ps` runs `docker exec <container> sh -c ...` as root with the container's `PATH`.
 
-Three config paths reach it:
+### What to build
 
-- Config `env`, as a map or a list: `env: {LOCAL_UID: "0", LOCAL_GID: "0"}`.
-- `docker_args: [-e, LOCAL_UID=0]` or `--env=LOCAL_UID=0`. `--env-file` probably works too; nobody has checked whether a later `-e` beats it.
-- `docker_args: [--entrypoint, bash]`. This skips gosu, and the container runs as the image's default user, root. The refused-flag list does not hold `--entrypoint`.
+A start refuses, under every Security profile, with the existing Refused entry error (exit 1, each entry named, `--unsafe-docker-args` lets it through with a warning, `--unsafe` does not):
 
-With `LOCAL_UID=0`, the entrypoint sets `USER_ID=0`, `usermod -u 0` fails and `|| true` hides the failure, and `exec gosu "0:0"` starts the Harness as root. It keeps the capabilities `strict` grants back (CHOWN, SETUID, SETGID, FOWNER, DAC_OVERRIDE).
+- `docker_args` flags `--entrypoint`, `--env-file` and `--health-cmd`, written with `=` or as two tokens;
+- a `docker_args` token that docker run would read as the image or its command, `--` included;
+- an env name, in config `env` (map or list form) or in a `docker_args` `-e`/`--env` value, that starts with `AISHELL_` or `LD_`, is one of `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, or starts with `BASH_FUNC_`;
+- a destination in `mounts`, `docker_args -v/--volume`, `--mount` or `--tmpfs` that is, lies under, or lies above one of `/etc`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`, `/libx32`.
 
-Under the `default` profile nothing is gained, because the entrypoint already gives the user passwordless sudo. Only `strict` loses its guarantee.
+`aishell check` reports these as failures, as it reports the existing refused entries.
 
-`--user` is not part of the class. The entrypoint already runs as root, so `--user 0` changes nothing, and any other uid only breaks gosu.
+aishell's own entrypoint inputs (`LOCAL_UID`, `LOCAL_GID`, `LOCAL_HOME`, `AISHELL_PLAYBOOK_LINKS`, `AISHELL_CLAUDE_ADD_DIR`) come after config `env` and `docker_args` on the argv, just before the image, so the last value Docker keeps for each is aishell's.
 
-### Who can trigger it
+The entrypoint runs its root steps in a cleaned environment with a fixed `PATH`, and calls gosu by absolute path. The Harness and `pre_start` still get the config environment. The root chowns and writes under `~`, and the `--add-dir` folder setup, stay out of mount points, so no mount is refused for them. The `aishell ps` probe runs `/bin/sh` with a fixed `PATH`.
 
-Anything that can write a config file the start reads. That includes the Project config and the Local config, which sit inside the read-write project mount. A Harness in a running Sandbox can write one of them and get root at the next start.
+The CONTEXT.md "Refused entry" entry, CONFIGURATION.md (`docker_args`, `env`, `mounts`), ARCHITECTURE.md and the CHANGELOG say what is refused.
 
-### Evidence (aishell@4a6e0fe)
+Left out, filed as aix-01m98zg4qs1f by the user's decision of 2026-12-07T19:25Z: a mount destination that reaches a system path through a symlink, the entrypoint's root writes in `/tmp`, and every further way in listed there.
 
-- `src/aishell/docker/run.clj:784-787` emits `LOCAL_UID`, `LOCAL_GID` and `LOCAL_HOME` in the first block of the argv.
-- `src/aishell/docker/run.clj:836-838` emits config `env` after them.
-- `src/aishell/docker/run.clj:864-865` emits `docker_args` after that, just before the image tag at `:868`.
-- `src/aishell/validation.clj:15-17`: `refused-docker-flags` has no `--entrypoint`.
-- `src/aishell/docker/templates.clj:445-447` reads the three variables; `:458-459` runs `usermod` with `|| true`; `:641` runs `exec gosu "$USER_ID:$GROUP_ID"`.
-- `src/aishell/docker/templates.clj:509-510` writes the sudoers line, which is why `default` has nothing to lose.
-- `src/aishell/docker/run.clj:270`: `strict` adds `no-new-privileges` and `--cap-drop ALL`.
-- `docs/adr/0006-harden-on-docker-with-an-egress-proxy.md:74`: "Config can add restrictions, never relax them".
+### Decisions
 
-A probe called `run/build-docker-args` with `{:security_profile "strict" :env {:LOCAL_UID "0" :LOCAL_GID "0"}}` and Claude enabled. The argv held `LOCAL_UID=<host uid>` first and `LOCAL_UID=0` last. `[-e LOCAL_UID=0]`, `[--env=LOCAL_UID=0]`, `[--entrypoint bash]`, `[--env-file /tmp/x]` and `[--user 0]` were each accepted with no refusal. The probe gave the same result at 2ce604c, so the cause predates the reviewed range. No container ran: the sandbox has no Docker, so the container side is read from the entrypoint code, not observed.
+Settled by the user (notes of 2026-12-07T15:00, 18:40, 18:46, 19:13 and 19:25):
 
-The same ordering affects the Playbook variables the entrypoint reads as root. At 4a6e0fe, `build-playbook-env-args` (`run.clj:843-844`) comes after config `env`, but `docker_args -e` still comes after it and can set `AISHELL_PLAYBOOK_LINKS` or `AISHELL_CLAUDE_ADD_DIR`. The entrypoint runs `chown -hR` as root on `AISHELL_CLAUDE_ADD_DIR` (`templates.clj:557-560`).
+- Rule: no config value sets an input the root entrypoint reads. aishell emits its own entrypoint inputs last, and `docker_args` may not replace the entrypoint ("(a)", user, 2026-12-07T18:40Z).
+- Refuse config env names starting with `AISHELL_`, in map and list form ("yes", user, 2026-12-07T18:40Z).
+- The refusals apply under every Security profile ("every", user, 2026-12-07T18:40Z).
+- Refuse positional `docker_args` tokens, told apart from a flag's value by a table of docker run's no-value flags; `--unsafe-docker-args` overrides it ("all recommended", user, 2026-12-07T18:46Z).
+- Refuse the env names bash reads at startup (`BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_FUNC_*`) and `LD_*`; run the entrypoint's root steps with a fixed `PATH` and a cleaned environment; no full deny-list of other names ("all recommended", user, 2026-12-07T18:46Z).
+- Refuse `docker_args --env-file`; aishell does not read the file on the host ("all recommended", user, 2026-12-07T18:46Z).
+- The recursive chowns and the other root writes under `~` (`~/.bashrc`, `~/.bash_aliases`, `~/.m2`, `~/.gitconfig`, the `--add-dir` folder mkdir/ln) stay out of mount points; no mount destination under `~` is refused ("all as recommended", user, 2026-12-07T19:13Z).
+- System paths: `/etc`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`, `/libx32` (refine's choice, standing under "all as recommended", user, 2026-12-07T19:13Z).
+- CONTEXT.md "Refused entry" becomes, verbatim ("all as recommended", user, 2026-12-07T19:13Z): "A `docker_args`, `mounts` or `env` entry that would weaken a **Sandbox**'s isolation or reach what the entrypoint does as root (privilege, capabilities, security options, a host namespace, another network or **Runtime**, a device, the Docker socket, the entrypoint or image, an env file, a mount over a system path, an env name the entrypoint or bash reads at startup), so the Sandbox does not start under any **Security profile** unless the **Global flag** `--unsafe-docker-args` lets it through. The list is fixed in aishell; config cannot shorten it."
+- Land this slice now; the symlinked mount destination, the root writes in `/tmp`, and any further way in a refine finds go to aix-01m98zg4qs1f ("agree", user, 2026-12-07T19:25Z).
 
-### Rule that closes the class
+Assumed:
 
-No config value sets an input that the root entrypoint reads. aishell emits its own entrypoint inputs last on the argv, after config `env` and `docker_args`, and `docker_args` may not replace the entrypoint.
+- The new refusals live in `aishell.validation`: `refused-entries` takes the env names and mount destinations beside the docker_args tokens and mount sources, and reports `{:key "env"|"docker_args"|"mounts" :entry s}`. `docker-run/refused-entries` stays the one caller-facing function, so a start, `exec`, `vscode` and `aishell check` all see the same list.
+- docker_args is read as Docker's pflag reads it: `--flag=value`, `--flag value`, short flags grouped (`-it`), and a short flag's value attached (`-eLD_PRELOAD=x`, `-v/x:/etc`) or in the next token. The no-value table is docker run's bool flags from https://docs.docker.com/reference/cli/docker/container/run/ (`-d`, `-i`, `-t`, `-P`, `-q`, `--init`, `--rm`, `--privileged`, `--read-only`, `--sig-proxy`, `--oom-kill-disable`, `--no-healthcheck`, `--use-api-socket`, `--help`, `--disable-content-trust`); any other flag takes a value. A flag missing from the table and added to Docker later as a bool makes the next token read as its value: a known limit, named in a code comment.
+- An env name is the text before the first `=` of the entry Docker gets (a map key with `=` in it counts by the part before it), trimmed; the passthrough form `NAME` counts by `NAME`.
+- A mount destination is normalized lexically as Docker's `filepath.Clean` does (`//etc`, `/usr/../etc`, a trailing `/`) before the comparison; `/` lies above every system path and is refused. A `-v` with one part is an anonymous volume at that destination. A `--mount` value is read as CSV, `dst`, `destination` and `target` alike. A `mounts` entry's destination is `util/mount-dest` of it, without any `:ro`/`:rw` suffix.
+- `LOCAL_*` names are not refused: the ordering makes aishell's value win.
+- Ordering: the five entrypoint inputs move to one block between `docker-arg-tokens` and the image tag. Harness `:runtime-env` stays before `docker_args`, so ADR 0008's chain (config env < runtime-env < docker_args) still holds and needs no edit.
+- The entrypoint's root steps run in one subshell that unsets every exported name except `LOCAL_UID`, `LOCAL_GID`, `LOCAL_HOME`, `AISHELL_PLAYBOOK_LINKS`, `AISHELL_CLAUDE_ADD_DIR`, `HARNESS_ALIAS_*`, `TERM` and `PWD`, then sets `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`. The parent shell keeps the original environment for the `pre_start` launch and the final `exec`, and calls `/usr/local/bin/gosu` by path.
+- Mount points come from `/proc/self/mountinfo`. A root write to a path is skipped when the path or any ancestor below `/` is a mount point; the `~/.local` chown walks the tree and prunes every mount point inside it. aishell's own Playbook tmpfs at `~/.agents/skills` is no exception: the writes into it, and the writes the Sandbox user can make anyway (`git config --global`, the `~/.bashrc` and `~/.bash_aliases` lines, `~/.m2`, the Playbook links), run as the Sandbox user through gosu instead of as root, so a mounted `~/.gitconfig` or `~/.bashrc` keeps getting its lines.
+- The `aishell ps` probe runs `docker exec -e PATH=<the fixed PATH> <container> /bin/sh -c ...`.
+- `--health-cmd` joins `refused-docker-flags` with `--entrypoint` and `--env-file`.
+- The mount-point helper is a shell function that takes the mountinfo file as an argument, so a test runs it with bash on a fixture file; the rest of the entrypoint is tested as text.
+- The entrypoint changed, so the Foundation image rebuilds once; the CHANGELOG entry says so.
 
-### Proposed fix
+Door sweep:
 
-- Move the three identity `-e` pairs out of the first block (`run.clj:784-787`) to just before `(conj image-tag)`, after `docker-arg-tokens`.
-- Move the Playbook entrypoint variables (`AISHELL_PLAYBOOK_LINKS`, `AISHELL_CLAUDE_ADD_DIR`) to the same place.
-- Add `"--entrypoint"` to `refused-docker-flags`. `--unsafe-docker-args` still lets it through, as for the other refused flags.
+- Rule: no config value sets an input that the root entrypoint, or a root process aishell starts in the Sandbox, reads.
+- Doors to the asset (root in the Sandbox under `strict`): config `env` map and list; `docker_args` `-e`/`--env` (long, short, attached, grouped), `--env-file`, `--entrypoint`, `--health-cmd`, positional tokens; `mounts`, `-v`/`--volume`, `--mount`, `--tmpfs` destinations; the entrypoint's root steps (env reads, PATH lookups, chowns and writes under `~` and in the `--add-dir` folder); the `aishell ps` probe. Each config layer (Global, project, Local) reaches each door through the merged config.
+- What the fix reads from untrusted input: env names, docker_args tokens, mount destinations, all as text; nothing on the host filesystem.
+- Cost one caller can make the fix pay: one pass over the config's entries; no I/O.
+- What aishell trusts: only the values it computes itself (uid, gid, home, Playbook plan).
+- Boundary: config file to docker argv, then the container env to the root entrypoint.
+- Where the check lives: `aishell.validation/refused-entries` before any docker call; the entrypoint's cleaned subshell and mount-point check inside the container.
+- Mechanism: the ordering makes aishell's entrypoint inputs impossible to override; the rest are checks. The change that makes the class impossible is the entrypoint dropping root before it reads any config-controlled path or variable: aix-01m98zg4qs1f (design C).
+- Refused-case tests: one per door inside the slice (each refused flag in both spellings, a positional token and `--`, each env name family in map, list, `-e`, `--env=`, `-eNAME=` and `-ie NAME`, each destination form, the last `LOCAL_UID` on the argv for config `env` and `docker_args -e`, the entrypoint text for the cleaned subshell, gosu by path and the probe's argv, the mount-point helper on a fixture).
 
-A prototype of the first and third change passed the full suite (471 tests, 0 failures), and no existing test depended on where the identity variables sit. `pi.clj:76` sets its own `--entrypoint ""` outside `docker_args`, so the refusal does not touch it.
+Class sweep:
 
-### Tests to write first
-
-- A config `env` map, a config `env` list, and `docker_args -e` each setting `LOCAL_UID=0`: the last `LOCAL_UID` on the argv is still the host uid.
-- `docker_args` with `--entrypoint bash` and `--entrypoint=bash` is refused.
-- Ordinary uses keep working: `env: {FOO: bar}` arrives as the last `FOO`, `docker_args: [--cpus, 2, -e, BAR=1]` keeps both, and the image tag stays the last token.
-
-Confirming that the Harness no longer runs as uid 0 under `strict` needs Docker on the host.
+- Class: every place where a config value, or a file a Harness can write, reaches something the Sandbox's root processes read or write.
+- Searches: `rg -n '"-e"|--env' src/aishell/docker/run.clj` (every env aishell emits and its position); `rg -n 'chown|mkdir|ln -s|touch|rm -f|> ' src/aishell/docker/templates.clj` (every root write in the entrypoint); `rg -n '\$\{?[A-Z_]+' src/aishell/docker/templates.clj` inside `entrypoint-script` (every env read); `rg -n '"docker" "exec"|"docker" "run"' src` (every root process aishell starts); docker run's flag list at the link above (every flag that sets env, entrypoint, command, user, mounts or a root-run command).
+- In (default mechanism, settled above): `LOCAL_*` and `AISHELL_*` ordering; `AISHELL_*`, bash startup and `LD_*` names; `--entrypoint`, `--env-file`, `--health-cmd`; positional tokens and `--`; destinations over system paths for every mount spelling; `PATH`, `BABASHKA_BBIN_BIN_DIR`, `GIT_CONFIG_*` and glibc's unsecure names inside the root steps (cleaned subshell); every root write under `~` and in `/aishell/claude-playbooks`; the opencode Harness config mount under `~/.local/share` (pruned); the `aishell ps` probe.
+- To file, into aix-01m98zg4qs1f (user's decision B, 2026-12-07T19:25Z): a destination reaching a system path through a symlink; the root writes in `/tmp`; `docker_args --use-api-socket` (Docker 28+, bind-mounts the Docker API socket and credentials, names no `docker.sock`); the variables the root bash process reads at its own startup, before any cleaning (`LOCPATH` with `LANG`/`LC_*`, `GCONV_PATH`, `NLSPATH`, `MALLOC_*`, `GLIBC_TUNABLES`, `GLOBIGNORE`, `EXECIGNORE`); root processes outside aishell's code that inherit the container env, such as VS Code's attach before it switches to `remoteUser` (not checked); the `pi_packages` install container, which runs `/tools/npm/bin/pi` as root from a Harness volume the Sandbox mounts read-write when `pi_packages` is set.
+- Out: `--user` (the entrypoint already runs as root; another uid breaks gosu); `--group-add` (gosu sets the supplementary groups from `/etc/group`); `-w`/`PWD` (written into `~/.gitconfig` as data, by the user); `TERM` (root `infocmp` only reads, output discarded); `HARNESS_ALIAS_*` and `PRE_START` (run as the user); `aishell attach` (`docker exec -u developer`); `--read-only` (only stops the start); `ports` and `pre_start` values (one argv token each, never a flag); `pi.clj`'s and `volume.clj`'s own `--entrypoint` (aishell's argv, not `docker_args`); `/usr/local/share/*` chowns (image paths, under refused `/usr`, fresh each `--rm` start).
 
 ## Notes
 
