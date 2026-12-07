@@ -448,7 +448,7 @@ Adding a new directory:
 
 **Cause:** Claude Code does not read `~/.agents/skills`, so aishell passes it `/aishell/claude-playbooks` with `--add-dir` to deliver your Playbook Skills (see [Playbook Skills](HARNESSES.md#playbook-skills)). Claude Code asks before it adds a folder you have not trusted, and answering "Yes, add it" trusts the folder for that session only. Claude Code saves trust in `~/.claude.json`, which aishell mounts from your host.
 
-On a start with Playbook Skills and Claude Code enabled, aishell marks the folder trusted in your host `~/.claude.json` before the Sandbox starts, so you should see this prompt only when that failed. aishell then prints a warning starting `Cannot mark /aishell/claude-playbooks trusted in`, with the reason, such as a `~/.claude.json` that is not valid JSON or that you cannot write.
+On a start with Playbook Skills and Claude Code enabled, aishell marks the folder trusted in your host `~/.claude.json` before the Sandbox starts, so you should see this prompt only when that failed. aishell then prints a warning starting `Cannot mark /aishell/claude-playbooks trusted in`, with the reason, such as a `~/.claude.json` that is not valid JSON or that you cannot write. When a write fails partway, aishell puts the file's previous contents back. If it cannot, the warning says so and names a copy of them in aishell's state folder (`~/.local/state/aishell/claude.json.backup` by default); copy it back with `cat <copy> > ~/.claude.json` before you start Claude Code.
 
 **Resolution:** Fix the cause the warning names and start again, or trust the folder by hand. The folder has the same path in every project, so one answer covers all your projects.
 

@@ -162,8 +162,16 @@ The write follows three rules:
 - **Only when the key is not already true.** Every Claude Code session on the
   host and in each Sandbox rewrites this file, so a read and write can lose a
   concurrent save. Checking first keeps the write to once per machine.
-- **Never stopping the start.** A file that is missing, empty, not a JSON
-  object or not writable gets a warning, and Claude Code asks as before.
+- **Never stopping the start.** A file that is missing, empty or not a JSON
+  object gets a warning, and Claude Code asks as before.
+
+An in-place write cannot be atomic. aishell saves the old bytes to a copy in
+its state folder, then writes the new bytes over the file without truncating
+it first. A write that fails puts the old bytes back; if that fails too, the
+warning names the copy. A Claude Code session that reads the file during the
+write can still see a torn file and refuse that one start; writing once per
+machine keeps that rare. `aishell exec` never passes `--add-dir`, so it
+never writes the file.
 
 - **Document the manual fix only (rejected).** Every user would meet the
   prompt on every start until they found the troubleshooting entry. That entry

@@ -12,7 +12,11 @@
             [aishell.config :as cfg]
             [aishell.harness :as harness]
             [aishell.playbook :as playbook]
-            [aishell.docker.volume :as vol]))
+            [aishell.docker.volume :as vol])
+  (:import [java.nio ByteBuffer]
+           [java.nio.channels FileChannel]
+           [java.nio.file Files OpenOption StandardOpenOption]
+           [java.util Arrays]))
 
 (defn read-git-identity
   "Read git identity from host configuration.
@@ -715,6 +719,58 @@
       (catch Exception e
         (output/error (str "Cannot create " dir " for Playbook Skills: " (.getMessage e)))))))
 
+(defn- write-contents!
+  "Write `contents` over the existing file at `path` without truncating it
+   first, then cut the file to their length and sync it. Keeps the file's
+   inode, owner, mode and any symlink to it."
+  [path ^bytes contents]
+  (with-open [ch (FileChannel/open (fs/path path) (into-array OpenOption [StandardOpenOption/WRITE]))]
+    (let [buf (ByteBuffer/wrap contents)]
+      (while (.hasRemaining buf)
+        (.write ch buf)))
+    (.truncate ch (long (alength contents)))
+    (.force ch true)))
+
+(defn- save-copy!
+  "Write `contents` to a new file at `path`, synced, readable only by the
+   user where the filesystem has POSIX modes."
+  [path ^bytes contents]
+  (fs/create-dirs (fs/parent path))
+  (fs/delete-if-exists path)
+  (if (fs/windows?)
+    (fs/create-file path)
+    (fs/create-file path {:posix-file-permissions "rw-------"}))
+  (Files/write (fs/path path) contents
+               (into-array OpenOption [StandardOpenOption/WRITE StandardOpenOption/SYNC])))
+
+(defn- holds?
+  "True when the file at `path` reads back as exactly `contents`."
+  [path ^bytes contents]
+  (try
+    (Arrays/equals contents (Files/readAllBytes (fs/path path)))
+    (catch Exception _ false)))
+
+(defn- rewrite-in-place!
+  "Replace the file at `path`, which holds `old`, with `new`, keeping its
+   inode. Saves `old` to `backup` first, so a write killed midway leaves a
+   copy; a failure there leaves `path` untouched. A failed write puts `old`
+   back and throws, with a message saying so; when that fails too, `backup`
+   is kept and the message names it."
+  [path old new backup]
+  (save-copy! backup old)
+  (when-let [error (try (write-contents! path new) nil (catch Exception e e))]
+    (if (holds? path old)
+      (do (fs/delete-if-exists backup)
+          (throw error))
+      (if-let [restore-error (try (write-contents! path old) nil (catch Exception e e))]
+        (throw (ex-info (str (.getMessage error) ", and writing its previous contents back failed: "
+                             (.getMessage restore-error))
+                        {:backup backup}))
+        (do (fs/delete-if-exists backup)
+            (throw (ex-info (str (.getMessage error) "; its previous contents are back") {}))))))
+  ;; The file is written; a copy left behind costs nothing
+  (try (fs/delete-if-exists backup) (catch Exception _ nil)))
+
 (defn- trust-claude-add-dir!
   "Mark `add-dir` trusted in the host ~/.claude.json, so Claude Code adds it
    without asking on every start: --add-dir only trusts a folder for one
@@ -723,23 +779,31 @@
    every Claude Code session rewrites this file, so each read and write can
    lose one of their saves. Writes in place: each running Sandbox binds this
    file by its inode, so replacing the file would cut them off from the host
-   copy. A file that is
-   missing, not JSON or not shaped as expected, or a failed write, warns and
-   leaves the prompt in place; the start goes on."
+   copy (ADR 0014).
+   A file that is missing, not JSON or not shaped as expected warns and is
+   left as it was. A write that fails puts the previous contents back and
+   warns; when that fails too, the warning names the copy under the state
+   folder that holds them. The start goes on either way."
   [home add-dir]
   (let [path (str (fs/path home ".claude.json"))
         trust-key ["projects" add-dir "hasTrustDialogAccepted"]]
     (try
-      (let [data (json/parse-string (slurp path))]
+      (let [old (Files/readAllBytes (fs/path path))
+            data (json/parse-string (String. old "UTF-8"))]
         ;; An empty or null file reads as nil, which assoc-in would replace
         ;; with a map holding only the trust key
         (when-not (map? data)
           (throw (ex-info "not a JSON object" {})))
         (when-not (true? (get-in data trust-key))
-          (spit path (json/generate-string (assoc-in data trust-key true) {:pretty true}))))
+          (rewrite-in-place! path old
+                             (.getBytes (json/generate-string (assoc-in data trust-key true) {:pretty true}) "UTF-8")
+                             (str (fs/path (util/state-dir) "claude.json.backup")))))
       (catch Exception e
         (output/warn (str "Cannot mark " add-dir " trusted in " path ": " (.getMessage e)
-                          ". Claude Code will ask to trust it on start."))))))
+                          (if-let [backup (:backup (ex-data e))]
+                            (str ". Claude Code may refuse to start until the file is valid JSON again;"
+                                 " its previous contents are in " backup)
+                            ". Claude Code will ask to trust it on start.")))))))
 
 (defn- report-fetch
   "Say on stderr which Playbook pin is being fetched. Silent in JSON mode."
@@ -757,7 +821,8 @@
    prints the Playbook plan's warnings, creates its missing host folders and
    stamps the last use of its cached pins before building, and leaves out
    the `mounts` entries the plan drops. Once the argv is built, marks the
-   --add-dir folder trusted in the host ~/.claude.json."
+   --add-dir folder trusted in the host ~/.claude.json, except with
+   skip-interactive."
   [{:keys [project-dir image-tag config state git-identity skip-pre-start skip-interactive container-name tty-flags harness-volume-name unsafe-docker-args]}]
   ;; Refuse before anything below creates host config paths
   (validation/check-refused-entries! (refused-entries config) unsafe-docker-args)
@@ -866,8 +931,9 @@
 
                  ;; Image tag (must be last before command)
                  (conj image-tag))]
-    ;; Last, so a start that stops on its config never writes the file
-    (when-let [add-dir (harness-add-dir plan state)]
+    ;; Last, so a start that stops on its config never writes the file.
+    ;; Not on exec, which never passes --add-dir.
+    (when-let [add-dir (and (not skip-interactive) (harness-add-dir plan state))]
       (trust-claude-add-dir! home add-dir))
     argv))
 
@@ -913,6 +979,7 @@
    - Always includes -i for stdin (required for piping)
    - Skips pre_start hooks (one-off commands shouldn't start sidecars)
    - Skips interactive features (harness aliases)
+   - Leaves the host ~/.claude.json alone: exec never passes --add-dir
 
    Arguments:
    - project-dir: Absolute path to project

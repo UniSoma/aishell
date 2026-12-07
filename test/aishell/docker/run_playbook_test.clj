@@ -439,6 +439,65 @@
             (is (str/includes? error "Cannot mark /aishell/claude-playbooks trusted"))
             (is (= "{}" (slurp path)))))))))
 
+(defn- failing-writes
+  "A stand-in for run/write-contents! whose first `n` calls write the first
+   100 bytes of the new contents, truncating the file, then throw. Later
+   calls write for real."
+  [n]
+  (let [calls (atom 0)
+        write! (var-get #'run/write-contents!)]
+    (fn [path ^bytes contents]
+      (if (<= (swap! calls inc) n)
+        (do (spit path (String. contents 0 100 "UTF-8"))
+            (throw (java.io.IOException. "disk full")))
+        (write! path contents)))))
+
+(defn- big-claude-json
+  "A ~/.claude.json of a few KB without the trust key."
+  []
+  (json/generate-string {"numStartups" 3
+                         "projects" (into {} (for [i (range 50)]
+                                               [(str "/project-" i) {"allowedTools" ["Bash" "Edit"]}]))}
+                        {:pretty true}))
+
+(deftest a-write-that-fails-midway-puts-claude-json-back
+  (with-home-and-project
+    (fn [home project]
+      (write-skill! (fs/path project "pb") "alpha")
+      (let [path (str (fs/path home ".claude.json"))
+            content (big-claude-json)]
+        (spit path content)
+        (with-redefs [run/write-contents! (failing-writes 1)]
+          (let [{:keys [argv error]} (build-outcome :sandbox home project {:playbooks ["pb"]} {:with-claude true})]
+            (is (some? argv))
+            (is (= content (slurp path)))
+            (is (str/includes? error (str "Cannot mark /aishell/claude-playbooks trusted in " path ": disk full")))
+            (is (str/includes? error "previous contents are back"))
+            (is (not (fs/exists? (fs/path home "state" "claude.json.backup"))))))))))
+
+(deftest a-failed-write-and-a-failed-restore-name-the-saved-copy
+  (with-home-and-project
+    (fn [home project]
+      (write-skill! (fs/path project "pb") "alpha")
+      (let [path (str (fs/path home ".claude.json"))
+            backup (str (fs/path home "state" "claude.json.backup"))
+            content (big-claude-json)]
+        (spit path content)
+        (with-redefs [run/write-contents! (failing-writes 2)]
+          (let [{:keys [argv error]} (build-outcome :sandbox home project {:playbooks ["pb"]} {:with-claude true})]
+            (is (some? argv))
+            (is (str/includes? error (str "previous contents are in " backup)))
+            (is (= content (slurp backup)))))))))
+
+(deftest exec-leaves-claude-json-alone
+  (with-home-and-project
+    (fn [home project]
+      (write-skill! (fs/path project "pb") "alpha")
+      (let [path (str (fs/path home ".claude.json"))]
+        (spit path "{}")
+        (is (some? (:argv (build-outcome :exec home project {:playbooks ["pb"]} {:with-claude true}))))
+        (is (= "{}" (slurp path)))))))
+
 (deftest a-start-that-stops-on-its-config-leaves-claude-json-alone
   (with-home-and-project
     (fn [home project]
