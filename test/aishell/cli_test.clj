@@ -883,6 +883,24 @@
           (is (not (fs/exists? dir)))))
       (finally (fs/delete-tree home)))))
 
+(deftest playbooks-prune-lists-what-a-killed-fetch-or-prune-left
+  (let [home (str (fs/create-temp-dir))
+        hash-dir (fs/path (playbook/cache-root home) "1111111111111111")
+        two-days-ago (java.nio.file.attribute.FileTime/from (.minus (java.time.Instant/now) (java.time.Duration/ofDays 2)))]
+    (try
+      (doseq [n [".tmp-1" ".prune-x"]]
+        (fs/create-dirs (fs/path hash-dir n))
+        (fs/set-last-modified-time (fs/path hash-dir n) two-days-ago))
+      (with-redefs [util/get-home (constantly home)
+                    config/load-config (constantly nil)
+                    config/load-yaml-config (constantly nil)
+                    docker/running-mount-sources (constantly {:sources #{}})]
+        (let [{:keys [out]} (playbooks-run ["playbooks" "prune"] "y\n")]
+          (is (str/includes? out "1111111111111111/.tmp-1  left by an interrupted fetch"))
+          (is (str/includes? out "1111111111111111/.prune-x  left by an interrupted prune"))
+          (is (not (fs/exists? hash-dir)))))
+      (finally (fs/delete-tree home)))))
+
 (deftest playbooks-commands-appear-in-help
   (is (str/includes? (with-out-str (cli/print-help)) "playbooks"))
   (let [{:keys [out]} (playbooks-run ["playbooks" "--help"])]

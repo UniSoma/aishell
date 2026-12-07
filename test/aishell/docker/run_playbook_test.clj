@@ -229,9 +229,12 @@
             target (str home "/.agents/skills")
             {:keys [argv error]} (build-outcome :sandbox home project {:playbooks [entry]} {:with-claude true})]
         (is (str/includes? error (str "Fetching Playbook " entry)))
-        (is (boolean (some #(and (str/starts-with? % (str home "/.aishell/cache/playbooks/"))
-                                 (str/ends-with? % (str "/skills/alpha:" target "/alpha:ro")))
-                           (flag-values argv "-v"))))
+        (testing "a git Playbook Skill is a read-only --mount bind, which fails on a missing source instead of creating it"
+          (is (boolean (some #(re-matches (re-pattern (str "type=bind,source=" home "/\\.aishell/cache/playbooks/[0-9a-f]{16}/[0-9a-f]{40}"
+                                                           "/skills/alpha,target=" target "/alpha,readonly"))
+                                          %)
+                             (flag-values argv "--mount"))))
+          (is (not-any? #(str/includes? % "/.aishell/cache/") (flag-values argv "-v"))))
         (is (boolean (some #{"AISHELL_CLAUDE_ADD_DIR=/aishell/claude-playbooks"} argv)))
         (testing "a git Playbook gets no root bind and no links"
           (is (not-any? #(str/includes? % "/aishell/playbooks/") (flag-values argv "-v")))
@@ -240,6 +243,19 @@
           (let [again (build-outcome :exec home project {:playbooks [entry]} {})]
             (is (boolean (:argv again)))
             (is (not (str/includes? (:error again) "Fetching")))))))))
+
+(deftest a-comma-or-quote-in-a-git-playbook-skill-path-is-quoted-for-mount
+  (with-home-and-project
+    (fn [base project]
+      (let [home (str (fs/path base "a,b\"c"))
+            _ (fs/create-dirs home)
+            entry (git-playbook-repo! project)
+            target (str home "/.agents/skills/alpha")
+            {:keys [argv]} (build-outcome :sandbox home project {:playbooks [entry]} {})
+            quoted #(str "\"" (str/replace % "\"" "\"\"") "\"")]
+        (is (boolean (some #(and (str/starts-with? % (str "type=bind,\"source=" (str/replace home "\"" "\"\"") "/.aishell/cache/"))
+                                 (str/ends-with? % (str "/skills/alpha\"," (quoted (str "target=" target)) ",readonly")))
+                           (flag-values argv "--mount"))))))))
 
 (deftest a-git-playbook-skill-name-breaking-the-agent-skills-rule-stops-every-start-path
   (with-home-and-project

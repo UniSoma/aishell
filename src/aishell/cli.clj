@@ -775,7 +775,9 @@
 (defn handle-playbooks-prune
   "Remove cached Playbook pins after listing them and asking: those unused
    for 30 days, or with --all every one, sparing the pins the project or
-   global config declares and those a running container mounts. Exits 1,
+   global config declares and those a running container mounts, along with
+   the .tmp- and .prune- folders a killed fetch or prune left more than a
+   day ago. Exits 1,
    removing nothing, when Docker's mounts cannot be read, and exits 1 after
    the run when a pin could not be removed."
   [opts]
@@ -798,9 +800,14 @@
       (println "No Playbook pins to prune.")
       (do
         (println "The following Playbook pins will be removed:")
-        (doseq [{:keys [dir last-used]} candidates]
-          (println (str "  - " (playbook/pin-label dir) "  last used "
-                        (.toLocalDate (.atZone ^java.time.Instant last-used (java.time.ZoneId/systemDefault))))))
+        (doseq [{:keys [dir last-used leftover]} candidates
+                :let [date (.toLocalDate (.atZone ^java.time.Instant last-used (java.time.ZoneId/systemDefault)))]]
+          (println (str "  - " (playbook/pin-label dir) "  "
+                        (cond
+                          (not leftover) "last used "
+                          (str/starts-with? (str (fs/file-name dir)) ".tmp-") "left by an interrupted fetch, "
+                          :else "left by an interrupted prune, ")
+                        date)))
         (when (or (:yes opts) (prompt-yn "Remove these pins?"))
           (let [results (playbook/prune! candidates)]
             (doseq [{:keys [dir result error]} results]

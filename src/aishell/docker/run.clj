@@ -657,11 +657,23 @@
                    (mapcat (fn [path] ["-v" (str path ":" path ":ro")])))
              harness-credential-files)))
 
+(defn- mount-field
+  "`field` as one field of a --mount value, which Docker reads as CSV: in
+   double quotes, each quote doubled, when it holds a comma, a quote or a
+   line break."
+  [field]
+  (if (re-find #"[,\"\r\n]" field)
+    (str "\"" (str/replace field "\"" "\"\"") "\"")
+    field))
+
 (defn- build-playbook-args
   "Build the docker run mounts for a Playbook plan: a container-only tmpfs at
    ~/.agents/skills, a read-only bind of each folder Playbook's root under
    playbook/folder-root-dir, whose Skills the entrypoint links into the
    tmpfs, and a read-only mount of each git Playbook Skill inside the tmpfs.
+   A git Skill uses --mount, not -v, so a pin that prune removed after the
+   plan was made fails the start instead of coming back as a root-owned
+   folder Docker creates in the Playbook cache.
    The tmpfs sets tmpfs-mode=1777 so the Sandbox user can link new Skills
    into it.
    Without a mode, runc gives the tmpfs the mode of an existing mountpoint,
@@ -677,7 +689,9 @@
                                      playbook/folder-root-dir "/" name ":ro")])
                         (:folder-roots plan)))
           (into (mapcat (fn [{:keys [name host-path]}]
-                          ["-v" (str (normalize-mount-source host-path) ":" target "/" name ":ro")])
+                          ["--mount" (str "type=bind,"
+                                          (mount-field (str "source=" (normalize-mount-source host-path))) ","
+                                          (mount-field (str "target=" target "/" name)) ",readonly")])
                         (:skill-mounts plan)))))
     []))
 

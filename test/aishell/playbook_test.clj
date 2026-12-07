@@ -3,6 +3,7 @@
             [babashka.fs :as fs]
             [clojure.string :as str]
             [babashka.process :as p]
+            [clj-yaml.core :as yaml]
             [aishell.playbook :as playbook]
             [aishell.util :as util]))
 
@@ -330,6 +331,38 @@
             (fs/delete-tree dir)
             (is (= ["alpha" "beta"] (mapv :name (:skills (resolve-in {:playbooks [entry]} home project))))))))
       (finally (fs/delete-tree home) (fs/delete-tree project) (fs/delete-tree repos)))))
+
+(deftest a-pin-folder-holding-only-folders-is-fetched-again
+  (let [home (temp-dir) project (temp-dir) repos (temp-dir)]
+    (try
+      (let [{:keys [url sha]} (git-repo! repos "alpha")
+            config {:playbooks [(str url "#" sha)]}
+            pin-dir (:dir (first (:fetch (resolve-in config home project))))]
+        (testing "the folders Docker's -v makes for a missing source are not a checkout"
+          (fs/create-dirs (fs/path pin-dir "skills" "alpha"))
+          (let [plan (resolve-in config home project)]
+            (is (= [] (:errors plan)))
+            (is (= [pin-dir] (mapv :dir (:fetch plan))))
+            (is (= [] (:pins plan)))))
+        (testing "the fetch puts the checkout in their place"
+          (is (nil? (playbook/fetch! (:fetch (resolve-in config home project)))))
+          (let [plan (resolve-in config home project)]
+            (is (= [] (:errors plan)))
+            (is (= ["alpha"] (mapv :name (:skills plan))))
+            (is (fs/regular-file? (fs/path pin-dir "skills" "alpha" "SKILL.md"))))))
+      (testing "a checkout without skills/ stays cached and warns"
+        (let [dir (str (fs/path repos "bare"))
+              _ (fs/create-dirs dir)
+              _ (git! dir "init" "-q")
+              _ (spit (str (fs/path dir "README.md")) "no skills")
+              _ (git! dir "add" "-A")
+              _ (git! dir "commit" "-q" "-m" "one")
+              config {:playbooks [(str "file://" dir "#" (git! dir "rev-parse" "HEAD"))]}]
+          (playbook/fetch! (:fetch (resolve-in config home project)))
+          (let [plan (resolve-in config home project)]
+            (is (= [] (:fetch plan)))
+            (is (some #(str/includes? % "has no skills/ folder") (:warnings plan))))))
+      (finally (doseq [d [home project repos]] (fs/delete-tree d))))))
 
 (deftest an-unknown-sha-fails-naming-the-playbook-and-the-git-error
   (let [home (temp-dir) project (temp-dir) repos (temp-dir)]
@@ -687,6 +720,34 @@
           (is (re-find #"(?i)repository|not found|does not appear" error))))
       (finally (fs/delete-tree home) (fs/delete-tree parent)))))
 
+(deftest pin-names-a-repository-whose-basename-breaks-the-name-rule
+  (let [home (temp-dir) project (temp-dir) parent (temp-dir)]
+    (try
+      (doseq [[basename expected] [["Team.Skills" "team-skills"]
+                                   ["My_Skills" "my-skills"]
+                                   ["--Odd__Name--" "odd-name"]
+                                   ["Ünï-Café" "n-caf"]
+                                   [(apply str "A" (repeat 70 "b")) (apply str "a" (repeat 63 "b"))]
+                                   ["___" "playbook"]]]
+        (testing basename
+          (let [dir (str (fs/path parent basename))
+                _ (write-skill! dir "alpha" (skill-md "alpha"))
+                _ (git! dir "init" "-q")
+                _ (git! dir "add" "-A")
+                _ (git! dir "commit" "-q" "-m" "one")
+                _ (git! dir "tag" "v1")
+                url (str "file://" dir)
+                sha (git! dir "rev-parse" "HEAD")
+                {:keys [entry]} (pin-in home url "v1")
+                config {:playbooks (yaml/parse-string entry :keywords true)}]
+            (is (= (str "- source: " url "\n  pin: " sha "  # v1\n  name: " expected) entry))
+            (testing "the printed entry, fetched and resolved, delivers its Skills"
+              (playbook/fetch! (:fetch (resolve-in config home project)))
+              (let [plan (resolve-in config home project)]
+                (is (= [] (:errors plan)))
+                (is (= ["alpha"] (mapv :name (:skills plan)))))))))
+      (finally (doseq [d [home project parent]] (fs/delete-tree d))))))
+
 (defn- cached-pin!
   "Create Playbook cache folder <url-hash>/<sha> under `home` with last use
    `days-ago` days before `now`. Returns its path."
@@ -716,6 +777,33 @@
           (is (= [old] (mapv :dir (playbook/prune-candidates inputs)))))
         (testing "all? drops the age limit but spares declared and mounted pins, oldest first"
           (is (= [old recent] (mapv :dir (playbook/prune-candidates (assoc inputs :all? true)))))))
+      (finally (fs/delete-tree home)))))
+
+(deftest prune-removes-folders-an-interrupted-fetch-or-prune-left-a-day-ago
+  (let [home (temp-dir)
+        now (java.time.Instant/now)
+        hash-dir (fs/path (playbook/cache-root home) "1111111111111111")
+        leftover! (fn [name age]
+                    (let [dir (fs/path hash-dir name)]
+                      (fs/create-dirs (fs/path dir ".git"))
+                      (fs/set-last-modified-time dir (java.nio.file.attribute.FileTime/from (.minus now age)))
+                      (str dir)))]
+    (try
+      (let [tmp (leftover! ".tmp-1" (java.time.Duration/ofHours 25))
+            aside (leftover! (str ".prune-" sha-a "-x") (java.time.Duration/ofDays 3))
+            fresh (leftover! ".tmp-2" (java.time.Duration/ofHours 23))
+            inputs {:home home :now now :declared #{} :mounted #{}}]
+        (testing "a leftover older than a day is a candidate, a fresh one (a fetch in progress) is not, even with all?"
+          (doseq [all? [false true]]
+            (is (= [{:dir aside :leftover true} {:dir tmp :leftover true}]
+                   (mapv #(select-keys % [:dir :leftover]) (playbook/prune-candidates (assoc inputs :all? all?)))))))
+        (testing "prune removes them"
+          (is (= [:removed :removed] (mapv :result (playbook/prune! (playbook/prune-candidates inputs)))))
+          (is (= [fresh] (mapv str (fs/list-dir hash-dir)))))
+        (testing "and the url-hash folder once nothing is left in it"
+          (fs/set-last-modified-time fresh (java.nio.file.attribute.FileTime/from (.minus now (java.time.Duration/ofDays 2))))
+          (playbook/prune! (playbook/prune-candidates inputs))
+          (is (not (fs/exists? hash-dir)))))
       (finally (fs/delete-tree home)))))
 
 (deftest prune-candidates-with-no-cache-is-empty

@@ -227,13 +227,26 @@
                            (str "Playbook " label ": Skill " (:name skill)
                                 " leads outside the pinned checkout"))))))
 
+(defn- checkout?
+  "True when pin folder `dir` holds a file. Git checks out files, while
+   Docker, given a missing bind source, makes only folders, so a pin folder
+   without a file is not a checkout."
+  [dir]
+  (and (fs/directory? dir)
+       (try
+         (with-open [paths (java.nio.file.Files/walk (fs/path dir) (make-array java.nio.file.FileVisitOption 0))]
+           (.anyMatch paths (reify java.util.function.Predicate
+                              (test [_ p] (fs/regular-file? p)))))
+         (catch Exception _ false))))
+
 (defn- git-playbook
   "Skills, errors and warnings of one git Playbook from its cached checkout,
    with the checkout's folder under :pin, or the pin to fetch under :fetch
-   when the Playbook cache lacks it."
+   when the Playbook cache lacks it or its folder is not a checkout
+   (`checkout?`)."
   [{:keys [label url sha] :as pb} home]
   (let [dir (pin-dir home url sha)]
-    (if (fs/directory? dir)
+    (if (checkout? dir)
       (assoc (contained-skills label dir (playbook-skills pb dir)) :pin dir)
       {:skills [] :errors [] :fetch [{:playbook label :url url :sha sha :dir dir}]})))
 
@@ -624,14 +637,20 @@
 
 (defn- place!
   "Rename verified checkout `tmp` to `dir`. Another start that placed the
-   same pin first wins; its copy is kept. Returns nil, or an error."
+   same pin first wins; its copy is kept. A folder at `dir` that is not a
+   checkout (`checkout?`) is first renamed aside to a .prune- folder, which
+   prune removes a day later. Returns nil, or an error."
   [tmp dir]
   (try
+    (when (and (fs/directory? dir) (not (checkout? dir)))
+      (java.nio.file.Files/move (fs/path dir)
+                                (fs/path (fs/parent dir) (str ".prune-" (fs/file-name dir) "-" (random-uuid)))
+                                (make-array java.nio.file.CopyOption 0)))
     ;; Files/move, unlike fs/move, never moves tmp into an existing dir
     (java.nio.file.Files/move (fs/path tmp) (fs/path dir) (make-array java.nio.file.CopyOption 0))
     nil
     (catch Exception e
-      (when-not (fs/directory? dir)
+      (when-not (checkout? dir)
         (str "cannot place the checkout at " dir ": " (.getMessage e))))))
 
 (defn- fetch-one
@@ -713,14 +732,27 @@
                          pairs)]
         {:refs (merge tags peeled)}))))
 
+(defn- rule-name
+  "`s` made to follow the Agent Skills name rule: lowercased, each run of
+   characters outside a-z and 0-9 turned into one -, cut to 64 characters,
+   with no - at either end. \"playbook\" when nothing is left."
+  [s]
+  (let [n (-> (str/lower-case s)
+              (str/replace #"[^a-z0-9]+" "-")
+              (str/replace #"^-|-$" ""))
+        n (str/replace (subs n 0 (min 64 (count n))) #"-$" "")]
+    (if (str/blank? n) "playbook" n)))
+
 (defn pin
   "The ready-to-paste Playbook entry for `ref` of the repository at `url`,
    resolved on the host with `git ls-remote` and the user's credentials:
-   {:entry \"- <url>#<sha>  # <ref>\"}, with :warning when a tag and a branch of
-   that name point at different commits. The exact refname wins, then
+   {:entry \"- <url>#<sha>  # <ref>\"}, with :warning when a tag and a branch
+   named `ref` point at different commits. The exact refname wins, then
    refs/tags/<ref>, then refs/heads/<ref> (the gitrevisions order); an
-   annotated tag gives its commit. {:error msg} when git fails or no ref
-   matches. Writes nothing."
+   annotated tag gives its commit. When the repository name breaks the Agent
+   Skills name rule, :entry is a map entry of source, pin and a name made by
+   `rule-name`, since the default name would stop the start. {:error msg}
+   when git fails or no ref matches. Writes nothing."
   [url ref]
   (let [{:keys [refs error]} (ls-remote-refs url ref)
         tag (get refs (str "refs/tags/" ref))
@@ -729,7 +761,11 @@
     (cond
       error {:error error}
       (nil? sha) {:error (str ref " does not name a tag or branch in " url)}
-      :else (cond-> {:entry (str "- " url "#" sha "  # " ref)}
+      :else (cond-> {:entry (let [basename (git-basename url)]
+                              (if (agent-skills-name? basename)
+                                (str "- " url "#" sha "  # " ref)
+                                (str "- source: " url "\n  pin: " sha "  # " ref
+                                     "\n  name: " (rule-name basename))))}
               (and (nil? (get refs ref)) tag head (not= tag head))
               (assoc :warning (str ref " is both a tag and a branch; using the tag's commit " tag
                                    ", not refs/heads/" ref " at " head))))))
@@ -791,6 +827,28 @@
    all?."
   (java.time.Duration/ofDays 30))
 
+(def leftover-age
+  "How old a .tmp- folder of a fetch or a .prune- folder of a prune must be
+   before `prune-candidates` takes it as left behind by one that was killed."
+  (java.time.Duration/ofDays 1))
+
+(defn- leftovers
+  "The .tmp- and .prune- folders in each <url-hash> folder under `home`
+   last modified more than `leftover-age` before `now`, as [{:dir
+   :last-used :leftover true}]. A younger one may belong to a fetch or prune
+   still running."
+  [home now]
+  (let [cutoff (.minus ^java.time.Instant now ^java.time.Duration leftover-age)]
+    (for [hash-dir (visible-dirs (cache-root home))
+          dir (fs/list-dir hash-dir)
+          :let [name (str (fs/file-name dir))
+                used (last-used dir)]
+          :when (and (fs/directory? dir)
+                     (or (str/starts-with? name ".tmp-") (str/starts-with? name ".prune-"))
+                     used
+                     (.isBefore ^java.time.Instant used cutoff))]
+      {:dir (str dir) :last-used used :leftover true})))
+
 (defn prune-candidates
   "The cached pins to prune, oldest last use first, as [{:dir :last-used}].
    Lists <cache>/<url-hash>/<sha> under `home`, skipping dot-folders such as
@@ -798,7 +856,9 @@
    `declared-pin-dirs`) is spared, and so is a pin that is a path in
    `mounted`, the mount sources of the running containers, or holds one.
    Without `all?`, only a pin last used more than `prune-age` before `now`
-   is a candidate."
+   is a candidate. The .tmp- and .prune- folders a killed fetch or prune
+   left (see `leftovers`) are candidates too, with :leftover true, whatever
+   `all?`."
   [{:keys [home now declared mounted all?]}]
   (let [cutoff (.minus ^java.time.Instant now ^java.time.Duration prune-age)
         sources (into #{} (mapcat path-forms) mounted)
@@ -815,14 +875,15 @@
                    (when (and (not (in-use? dir))
                               (or all? (.isBefore used cutoff)))
                      {:dir dir :last-used used}))))
+         (concat (leftovers home now))
          (sort-by :last-used)
          vec)))
 
 (defn- remove-pin!
-  "Remove one candidate pin. Returns its :result: :removed, :gone when it no
-   longer exists, :skipped when its last use changed since it was listed, or
-   :error with :error msg."
-  [{:keys [dir] :as candidate}]
+  "Remove one candidate pin or leftover. Returns its :result: :removed,
+   :gone when it no longer exists, :skipped when its last use changed since
+   it was listed, or :error with :error msg."
+  [{:keys [dir leftover] :as candidate}]
   (let [used (last-used dir)]
     (cond
       (nil? used) :gone
@@ -830,8 +891,11 @@
       :else
       (let [parent (fs/parent dir)
             ;; A rename within the same folder is atomic: the pin is whole or absent
-            doomed (fs/path parent (str ".prune-" (fs/file-name dir) "-" (random-uuid)))]
-        (java.nio.file.Files/move (fs/path dir) doomed (make-array java.nio.file.CopyOption 0))
+            doomed (if leftover
+                     dir
+                     (fs/path parent (str ".prune-" (fs/file-name dir) "-" (random-uuid))))]
+        (when-not leftover
+          (java.nio.file.Files/move (fs/path dir) doomed (make-array java.nio.file.CopyOption 0)))
         (fs/delete-tree doomed)
         (when (empty? (fs/list-dir parent))
           (try (fs/delete parent) (catch Exception _ nil)))
@@ -841,9 +905,10 @@
   "Remove each candidate `prune-candidates` returned from the Playbook
    cache. A pin whose last use changed since it was listed is skipped, so a
    start that used it meanwhile keeps it. Each pin is renamed aside before it
-   is deleted, so no start reads a half-removed checkout, and an <url-hash>
-   folder left empty goes too. Returns [{:dir :result}], :result one of
-   :removed, :skipped, :gone or :error, the last with :error msg."
+   is deleted, so no start reads a half-removed checkout; a leftover is
+   deleted where it is. An <url-hash> folder left empty goes too. Returns
+   [{:dir :result}], :result one of :removed, :skipped, :gone or :error, the
+   last with :error msg."
   [candidates]
   (mapv (fn [{:keys [dir] :as candidate}]
           (try
