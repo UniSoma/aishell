@@ -166,6 +166,19 @@ aishell volumes prune        # Remove orphaned volumes (prompts for confirmation
 aishell volumes prune --yes  # Remove without confirmation
 ```
 
+### playbooks
+
+Pin git Playbooks and prune the Playbook cache.
+
+```
+aishell playbooks pin <url> <ref>    # Print a playbooks entry pinning tag or branch <ref> to its commit sha
+aishell playbooks prune              # Remove cached pins unused for 30 days (prompts for confirmation)
+aishell playbooks prune --all        # Remove every cached pin not in use, whatever its age
+aishell playbooks prune --yes        # Remove without confirmation
+```
+
+`pin` runs `git ls-remote` on the host and prints an entry ready to paste under `playbooks`, such as `- <url>#<sha>  # <ref>`. When the repository name breaks the Agent Skills name rule, it prints a map entry with a `name` that follows the rule. It edits no config and leaves the Playbook cache alone. `prune` never removes a pin that a running container has mounted, or that the global config or the current folder's project or Local config declares; the global list counts even under `extends: none`. A removed pin is fetched again on the next start that needs it.
+
 ### vscode
 
 Open VSCode as the `developer` user in a Sandbox. Experimental: API subject to change. Requires `aishell setup --with-vscode`.
@@ -235,7 +248,7 @@ aishell reads YAML configuration from three files:
 The `extends` key in project config controls merging:
 
 - `extends: global` (default) - Merge with global config.
-  - Lists (mounts, ports, docker_args): concatenate.
+  - Lists (mounts, ports, docker_args, playbooks): concatenate.
   - Maps (env): shallow merge, project keys win.
   - Map-of-lists (harness_args): merge keys, concatenate per-harness lists.
   - Scalars (pre_start, claude_isolation): project replaces global.
@@ -370,6 +383,30 @@ detection:
 Severities: high (requires confirmation), medium (warning), low (notice).
 
 Default detected patterns include: .env*, *.pem, *.key, gcloud-credentials.json, .aws/credentials, SSH private keys, and more.
+
+#### playbooks
+
+Give every enabled Harness the same Skills. Each entry is a Playbook: a local folder or a git repository at a pinned commit.
+
+```yaml
+playbooks:
+  - ./playbooks/team                  # Folder Playbook, relative to the project folder
+  - ~/my-skills                       # Folder Playbook in your home
+  - https://github.com/team/playbook.git#4f2c9e1b7a3d5f6e8c0b1a2d3e4f5a6b7c8d9e0f  # Git Playbook (v1.4.0)
+  - source: https://github.com/acme/skills.git
+    pin: 9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b
+    skills: [review-sql]              # Only these Skills (default: all)
+    name: acme                        # Default: folder or repository basename
+```
+
+- A Playbook holds its Skills one level deep: `skills/<name>/SKILL.md`, whose frontmatter `name` equals the folder name. Skill and Playbook names follow the Agent Skills name rule: only `a-z`, `0-9` and `-`, do not start or end with `-`, hold no `--`, and are at most 64 characters.
+- Folder Playbook: any entry without `#`. aishell mounts it read-only at `/aishell/playbooks/<name>` and links each of its Skills into `~/.agents/skills`.
+- Git Playbook: `<url>#<sha>`, where the pin is the full 40-character commit sha; a tag, branch or short sha is refused. aishell fetches each missing pin on the host, with your own git and credentials, into `~/.aishell/cache/playbooks/`, and mounts each of its Skills read-only in `~/.agents/skills`. Use `aishell playbooks pin` to get the sha.
+- Every enabled Harness finds the Skills in `~/.agents/skills`, except Claude Code, which does not read that folder and gets the same Skills through an `--add-dir` folder in `aishell claude` and the `claude` shell alias.
+- Map form: keys `source`, `pin`, `skills` and `name`, and no others. `source` plus `pin` equals `<source>#<pin>`.
+- Set `playbooks` in the global, project or Local config. The lists concatenate in that order, and entries for the same Playbook (the same folder, or the same URL at the same pin) become one Playbook with their `skills` lists combined. `extends: none` in the project config drops the global list and keeps the project and Local ones.
+- Relative folder paths resolve against `~/.aishell/` in the global config and against the project folder in the project and Local config.
+- Two Playbooks with the same name, or two that provide a Skill with the same name, stop the start. `aishell check` lists each Playbook and its Skills without starting a container; for a git pin not yet in the cache it shows "will fetch on start".
 
 ### Project Extension (Dockerfile)
 
@@ -546,6 +583,7 @@ Built on debian:trixie-slim:
 - `~/.aishell/config.yaml` - Global configuration.
 - `.aishell/config.yaml` - Project-specific configuration.
 - `.aishell/config.local.yaml` - Local config, uncommitted.
+- `~/.aishell/cache/playbooks/` - Playbook cache: one checkout per Playbook pin fetched. `aishell playbooks prune` removes pins unused for 30 days.
 - `.aishell/Dockerfile` - Optional project extension Dockerfile.
 
 ### Volume Architecture
