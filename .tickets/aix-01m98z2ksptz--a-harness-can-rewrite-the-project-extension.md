@@ -6,11 +6,12 @@ type: bug
 priority: 2
 mode: hitl
 created: '2026-12-07T19:18:18.668204598Z'
-updated: '2026-12-07T19:18:18.668204598Z'
+updated: '2026-12-07T19:25:42.267098770Z'
 tags:
 - security
 links:
 - aix-01m98dm4zkj4
+- aix-01m98zg4qs1f
 ---
 
 ## Description

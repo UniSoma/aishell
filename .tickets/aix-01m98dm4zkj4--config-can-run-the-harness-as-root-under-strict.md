@@ -6,12 +6,13 @@ type: bug
 priority: 2
 mode: afk
 created: '2026-12-07T14:13:18.962920201Z'
-updated: '2026-12-07T19:25:23.384990315Z'
+updated: '2026-12-07T19:25:47.311158413Z'
 tags:
 - needs-triage
 links:
 - aix-01m98z2ksptz
 - aix-01m98z2m2wdx
+- aix-01m98zg4qs1f
 ---
 
 ## Description
@@ -174,3 +175,7 @@ The fourth refine's open decisions are resolved as "moved to the follow-up ticke
 Any further way in that a later refine of this ticket finds also goes to the follow-up ticket, not back to the user; it counts as outcome-settled by this decision.
 
 Approver: the user ("agree", 2026-12-07T19:25Z).
+
+**2026-12-07T19:25:47.311158413Z**
+
+Follow-up ticket filed: aix-01m98zg4qs1f (the entrypoint drops root before reading any config-controlled path or variable, as an ADR). It is the home of the siblings this ticket leaves out: the symlinked mount destination, the root writes in /tmp, and any further way in a refine of this ticket finds.
