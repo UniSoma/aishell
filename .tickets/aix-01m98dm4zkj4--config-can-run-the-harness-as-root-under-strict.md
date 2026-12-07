@@ -1,0 +1,71 @@
+---
+id: aix-01m98dm4zkj4
+title: Config can run the Harness as root under strict through LOCAL_UID or --entrypoint
+status: open
+type: bug
+priority: 2
+mode: afk
+created: '2026-12-07T14:13:18.962920201Z'
+updated: '2026-12-07T14:13:18.962920201Z'
+tags:
+- needs-triage
+---
+
+## Description
+
+Under the `strict` security profile, a config file can make the Harness run as root. ADR 0006 says "Config can add restrictions, never relax them", and `strict` is the profile meant to deny root. Found in a pre-push review and left out of that range, because the cause predates it.
+
+### What fails
+
+The entrypoint runs as root and reads the Sandbox user's identity from `LOCAL_UID`, `LOCAL_GID` and `LOCAL_HOME`. aishell emits those three early on the docker argv, and config values come after them. Docker keeps the last `-e` for a name, so a later `LOCAL_UID=0` wins.
+
+Three config paths reach it:
+
+- Config `env`, as a map or a list: `env: {LOCAL_UID: "0", LOCAL_GID: "0"}`.
+- `docker_args: [-e, LOCAL_UID=0]` or `--env=LOCAL_UID=0`. `--env-file` probably works too; nobody has checked whether a later `-e` beats it.
+- `docker_args: [--entrypoint, bash]`. This skips gosu, and the container runs as the image's default user, root. The refused-flag list does not hold `--entrypoint`.
+
+With `LOCAL_UID=0`, the entrypoint sets `USER_ID=0`, `usermod -u 0` fails and `|| true` hides the failure, and `exec gosu "0:0"` starts the Harness as root. It keeps the capabilities `strict` grants back (CHOWN, SETUID, SETGID, FOWNER, DAC_OVERRIDE).
+
+Under the `default` profile nothing is gained, because the entrypoint already gives the user passwordless sudo. Only `strict` loses its guarantee.
+
+`--user` is not part of the class. The entrypoint already runs as root, so `--user 0` changes nothing, and any other uid only breaks gosu.
+
+### Who can trigger it
+
+Anything that can write a config file the start reads. That includes the Project config and the Local config, which sit inside the read-write project mount. A Harness in a running Sandbox can write one of them and get root at the next start.
+
+### Evidence (aishell@4a6e0fe)
+
+- `src/aishell/docker/run.clj:784-787` emits `LOCAL_UID`, `LOCAL_GID` and `LOCAL_HOME` in the first block of the argv.
+- `src/aishell/docker/run.clj:836-838` emits config `env` after them.
+- `src/aishell/docker/run.clj:864-865` emits `docker_args` after that, just before the image tag at `:868`.
+- `src/aishell/validation.clj:15-17`: `refused-docker-flags` has no `--entrypoint`.
+- `src/aishell/docker/templates.clj:445-447` reads the three variables; `:458-459` runs `usermod` with `|| true`; `:641` runs `exec gosu "$USER_ID:$GROUP_ID"`.
+- `src/aishell/docker/templates.clj:509-510` writes the sudoers line, which is why `default` has nothing to lose.
+- `src/aishell/docker/run.clj:270`: `strict` adds `no-new-privileges` and `--cap-drop ALL`.
+- `docs/adr/0006-harden-on-docker-with-an-egress-proxy.md:74`: "Config can add restrictions, never relax them".
+
+A probe called `run/build-docker-args` with `{:security_profile "strict" :env {:LOCAL_UID "0" :LOCAL_GID "0"}}` and Claude enabled. The argv held `LOCAL_UID=<host uid>` first and `LOCAL_UID=0` last. `[-e LOCAL_UID=0]`, `[--env=LOCAL_UID=0]`, `[--entrypoint bash]`, `[--env-file /tmp/x]` and `[--user 0]` were each accepted with no refusal. The probe gave the same result at 2ce604c, so the cause predates the reviewed range. No container ran: the sandbox has no Docker, so the container side is read from the entrypoint code, not observed.
+
+The same ordering affects the Playbook variables the entrypoint reads as root. At 4a6e0fe, `build-playbook-env-args` (`run.clj:843-844`) comes after config `env`, but `docker_args -e` still comes after it and can set `AISHELL_PLAYBOOK_LINKS` or `AISHELL_CLAUDE_ADD_DIR`. The entrypoint runs `chown -hR` as root on `AISHELL_CLAUDE_ADD_DIR` (`templates.clj:557-560`).
+
+### Rule that closes the class
+
+No config value sets an input that the root entrypoint reads. aishell emits its own entrypoint inputs last on the argv, after config `env` and `docker_args`, and `docker_args` may not replace the entrypoint.
+
+### Proposed fix
+
+- Move the three identity `-e` pairs out of the first block (`run.clj:784-787`) to just before `(conj image-tag)`, after `docker-arg-tokens`.
+- Move the Playbook entrypoint variables (`AISHELL_PLAYBOOK_LINKS`, `AISHELL_CLAUDE_ADD_DIR`) to the same place.
+- Add `"--entrypoint"` to `refused-docker-flags`. `--unsafe-docker-args` still lets it through, as for the other refused flags.
+
+A prototype of the first and third change passed the full suite (471 tests, 0 failures), and no existing test depended on where the identity variables sit. `pi.clj:76` sets its own `--entrypoint ""` outside `docker_args`, so the refusal does not touch it.
+
+### Tests to write first
+
+- A config `env` map, a config `env` list, and `docker_args -e` each setting `LOCAL_UID=0`: the last `LOCAL_UID` on the argv is still the host uid.
+- `docker_args` with `--entrypoint bash` and `--entrypoint=bash` is refused.
+- Ordinary uses keep working: `env: {FOO: bar}` arrives as the last `FOO`, `docker_args: [--cpus, 2, -e, BAR=1]` keeps both, and the image tag stays the last token.
+
+Confirming that the Harness no longer runs as uid 0 under `strict` needs Docker on the host.
