@@ -172,7 +172,7 @@
       (output/error-no-setup))
 
     (let [project-dir (System/getProperty "user.dir")
-          cfg (config/load-config project-dir)
+          cfg (config/load-start-config project-dir)
 
           container-name-str (let [name-part (or (:container-name opts) cmd "shell")]
                                (naming/container-name project-dir name-part))
@@ -284,7 +284,7 @@
     (let [project-dir (System/getProperty "user.dir")
           image-tag (resolve-image-tag project-dir false opts)
           _ (build/warn-if-foundation-out-of-date! image-tag)
-          cfg (config/load-config project-dir)
+          cfg (config/load-start-config project-dir)
           git-id (docker-run/read-git-identity project-dir)
 
           harness-volume-name (ensure-harness-volume state cfg)

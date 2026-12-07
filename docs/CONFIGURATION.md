@@ -136,6 +136,8 @@ aishell never edits `.gitignore`. Add the file yourself, to the `.gitignore` in 
 
 If the file is already committed, `.gitignore` does not stop git from tracking it; run `git rm --cached .aishell/config.local.yaml`.
 
+Every start that applies a Local config prints one line on stderr naming it, such as `Applying local config: /path/to/project/.aishell/config.local.yaml`. That covers a harness, a shell, `aishell exec`, and `aishell vscode` when it starts a Sandbox. A harness inside the Sandbox can write this file through the project mount, and `git status` does not show changes to an ignored file, so the line is how you notice a Local config you did not write.
+
 `aishell check` lists the Local config when it exists, and warns when git tracks it or does not ignore it.
 
 ---

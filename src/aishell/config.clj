@@ -652,6 +652,19 @@
   [config]
   (cstr/join " + " (map name (config-layers config))))
 
+(defn load-start-config
+  "Load the config as load-config does, for a start that applies it to a
+   Sandbox. When the Local config applied, print one stderr line naming its
+   path: the Sandbox can write that git-ignored file, and nothing else on a
+   start would show it was read. Silent in JSON mode."
+  [project-dir]
+  (let [config (load-config project-dir)]
+    (when (and (some #{:local} (config-layers config))
+               (not output/*json-output*))
+      (binding [*out* *err*]
+        (println (str "Applying local config: " (local-config-path project-dir)))))
+    config))
+
 (defn resolve-claude-isolation
   "Resolve the effective Claude isolation mode from a merged config.
    Returns :project when claude_isolation is \"project\", else :shared

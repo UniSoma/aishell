@@ -321,6 +321,31 @@
   (is (= "project + local"
          (config/layers-label (first (load-layered nil "mounts: [/p]\n" "mounts: [/l]\n"))))))
 
+(defn- start-config-stderr
+  "[config stderr] from load-start-config over the three layers under .aishell."
+  [global-yaml project-yaml local-yaml]
+  (with-layers ".aishell" global-yaml project-yaml local-yaml
+    (fn [project _]
+      (let [err (java.io.StringWriter.)
+            cfg (binding [*err* err] (config/load-start-config project))]
+        [cfg (str err) (config/local-config-path project)]))))
+
+(deftest a-start-names-the-local-config-it-applies
+  (let [[cfg stderr path] (start-config-stderr nil "mounts: [/p]\n" "mounts: [/l]\n")]
+    (is (= ["/p" "/l"] (:mounts cfg)))
+    (is (= (str "Applying local config: " path "\n") stderr))))
+
+(deftest a-start-without-a-local-config-prints-nothing
+  (let [[cfg stderr] (start-config-stderr "mounts: [/g]\n" "mounts: [/p]\n" nil)]
+    (is (= ["/g" "/p"] (:mounts cfg)))
+    (is (= "" stderr))))
+
+(deftest a-start-in-json-mode-does-not-name-the-local-config
+  (binding [output/*json-output* true]
+    (let [[cfg stderr] (start-config-stderr nil nil "mounts: [/l]\n")]
+      (is (= ["/l"] (:mounts cfg)))
+      (is (= "" stderr)))))
+
 (deftest config-layers-names-the-layers-without-a-local-config
   (is (= [:global :project] (config/config-layers (first (load-layered "mounts: [/g]\n" "mounts: [/p]\n" nil)))))
   (is (= [:global] (config/config-layers (first (load-layered "mounts: [/g]\n" nil nil)))))
