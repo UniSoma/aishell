@@ -35,6 +35,26 @@
     (is (= {:enabled true :interval_days 7}
            (load-config "update_check:\n  enabled: ~\n  interval_days: 7\n")))))
 
+(defn- due-after?
+  "Whether a check is due interval-days after a last check hours ago."
+  [interval-days hours]
+  (with-global-config ""
+    (fn []
+      (fs/create-dirs (util/state-dir))
+      (spit (update-check/state-file)
+            (pr-str {:last-check (str (.minus (java.time.Instant/now)
+                                              (java.time.Duration/ofHours hours)))}))
+      (update-check/check-due? interval-days))))
+
+(deftest an-interval-of-zero-or-less-checks-on-every-run
+  (doseq [v [0 -1 -0.5]]
+    (testing v
+      (is (due-after? v 0)))))
+
+(deftest a-fractional-interval-counts-in-hours
+  (is (not (due-after? 0.5 11)))
+  (is (due-after? 0.5 13)))
+
 (deftest a-null-interval-still-runs-a-due-check
   (let [fetched (atom false)]
     (with-global-config "update_check:\n  interval_days: ~\n"

@@ -55,7 +55,7 @@
   "Safely load only the update_check section from global config.
    Handles update_check: false as a shorthand for disabling.
    A null field counts as unset and takes its default.
-   Returns {:enabled bool, :interval_days int}. Never throws."
+   Returns {:enabled bool, :interval_days number}. Never throws."
   []
   (try
     (let [global-path (str (fs/path (util/get-home) ".aishell" "config.yaml"))]

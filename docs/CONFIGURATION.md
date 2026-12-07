@@ -951,7 +951,7 @@ update_check:
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `enabled` | Boolean | `true` | Enable or disable update checks |
-| `interval_days` | Integer | `1` | Minimum days between checks |
+| `interval_days` | Number | `1` | Minimum days between checks. A fraction counts in hours (`0.5` is 12 hours); `0` or less checks on every run |
 
 **Behavior:**
 

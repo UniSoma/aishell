@@ -644,9 +644,8 @@
    ["update_check: 5\n" " must be true, false or a map, got 5"]
    ["update_check: [a]\n" " must be true, false or a map, got [a]"]
    ["update_check:\n  enabled: abc\n" " must be true or false, got abc"]
-   ["update_check:\n  interval_days: abc\n" " must be a positive integer, got abc"]
-   ["update_check:\n  interval_days: 0\n" " must be a positive integer, got 0"]
-   ["update_check:\n  interval_days: true\n" " must be a positive integer, got true"]])
+   ["update_check:\n  interval_days: abc\n" " must be a number, got abc"]
+   ["update_check:\n  interval_days: true\n" " must be a number, got true"]])
 
 (deftest a-wrong-shaped-value-stops-the-load-in-every-layer
   (doseq [[yaml expected] wrong-shapes
@@ -733,6 +732,19 @@
 
 (deftest update-check-true-loads
   (is (nil? (load-refusal (fn [_] ["update_check: true\n" nil nil])))))
+
+(deftest any-number-of-interval-days-loads
+  (doseq [v ["0" "0.5" "-1" "7"]]
+    (testing v
+      (is (nil? (load-refusal (fn [_] [(str "update_check:\n  interval_days: " v "\n") nil nil])))))))
+
+(deftest extends-none-does-not-load-the-global-config
+  (doseq [global ["resources: 5\n" "mounts: [unclosed\n"]]
+    (testing (pr-str global)
+      (is (nil? (load-refusal (fn [_] [global "extends: none\n" nil]))))
+      (let [[cfg] (load-layered global "extends: none\nmounts: [/p]\n" nil)]
+        (is (= ["/p"] (:mounts cfg)))
+        (is (= [:project] (config/config-layers cfg)))))))
 
 (deftest a-null-detection-enabled-leaves-detection-on
   (is (not (contains? (:detection (first (load-layered nil "detection:\n  enabled: ~\n" nil))) :enabled))))

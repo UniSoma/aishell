@@ -6,7 +6,7 @@ type: bug
 priority: 1
 mode: afk
 created: '2026-12-02T11:53:08.144116215Z'
-updated: '2026-12-02T14:09:25.914059694Z'
+updated: '2026-12-07T14:12:04.488693718Z'
 closed: '2026-12-02T14:09:25.914059694Z'
 tags:
 - settled
@@ -148,3 +148,7 @@ Proposed amendments found while landing (code follows the Decisions; the record 
 **2026-12-02T14:09:25.914059694Z**
 
 Config files are checked against one shape spec at load: a wrong-shaped value at any level stops aishell with an error naming the key path, the file and the value as flow YAML; unknown keys warn at every level; docs, CHANGELOG and tests updated.
+
+**2026-12-07T14:12:04.488693718Z**
+
+Amendment after the pre-push review (finding S1): update_check.interval_days now accepts any number, not only a positive integer. 0, a fraction and a negative number loaded before this ticket (0 or less checks on every run, 0.5 every 12 hours), so refusing them broke AC 8. The table row's "refused: must be a positive integer" now reads "refused: must be a number" for a string, boolean, list or map. Also: a project whose config says extends: none no longer reads the Global config, so a shape error in it cannot stop that project.

@@ -228,7 +228,7 @@
                        :choices [[boolean? nil]
                                  [map? (keyed "a map"
                                               [[:enabled (leaf "true or false" boolean?)]
-                                               [:interval_days (leaf "a positive integer" #(and (integer? %) (pos? %)))]])]])]
+                                               [:interval_days (leaf "a number" number?)]])]])]
    [:claude_isolation (leaf "a string" string?)]
    [:claude_shared_paths (entries "a string or a list of strings" non-empty-string-entry)]
    [:resources (keyed "a map"
@@ -602,14 +602,15 @@
 (defn- load-layers
   "Read the three config layers for project-dir and merge them as load-config
    describes. Returns {:config merged :layers [:global :project :local]},
-   naming only the layers that applied."
+   naming only the layers that applied. The Global config is not read when
+   the Project config says extends: none, so an error in it cannot stop
+   that project."
   [project-dir]
   (let [project-config (load-yaml-config (project-config-path project-dir))
-        global-config (load-yaml-config (global-config-path))
+        global-config (when-not (= "none" (get project-config :extends "global"))
+                        (load-yaml-config (global-config-path)))
         local-config (load-local-config (local-config-path project-dir))
-        global? (and (some? global-config)
-                     (or (nil? project-config)
-                         (not= "none" (get project-config :extends "global"))))
+        global? (some? global-config)
         base (cond
                (and project-config global?) (merge-configs global-config project-config)
                project-config (dissoc project-config :extends)
