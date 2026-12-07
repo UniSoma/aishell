@@ -6,7 +6,7 @@ type: bug
 priority: 2
 mode: afk
 created: '2026-12-07T14:13:18.962920201Z'
-updated: '2026-12-07T18:40:19.047661676Z'
+updated: '2026-12-07T18:46:59.690071274Z'
 tags:
 - needs-triage
 ---
@@ -89,3 +89,13 @@ Decisions settled by the user (2026-12-07T18:40Z, Iris session), after the earli
 3. Refuse config env names that start with AISHELL_ ("yes", user, 2026-12-07). This approves the AISHELL_ decision in the 2026-12-07T15:00 note.
 
 Ruled out by the user: keeping the three fixes and filing the rest as separate tickets; a non-bash entrypoint redesign or ADR.
+
+**2026-12-07T18:46:59.690071274Z**
+
+Decisions settled by the user (2026-12-07T18:46Z, user's words "all recommended"), approving the three recommendations from the second refine --auto run:
+
+1. Refuse positional docker_args tokens: a token that would become the image or its command (e.g. [ubuntu, bash, -c, id]). A table of docker run's no-value flags tells a flag's value from a positional. Applies under every profile; --unsafe-docker-args overrides it, like the existing refusals.
+2. Refuse config env names bash reads at startup (BASH_ENV, ENV, SHELLOPTS, BASHOPTS, BASH_FUNC_*, LD_*), and make the entrypoint run its root steps with a fixed PATH and a cleaned environment. The cleaned environment covers PATH, BABASHKA_BBIN_BIN_DIR, GIT_CONFIG_*, glibc's unsecure names and the like. A full deny-list of such names is rejected.
+3. Refuse docker_args --env-file (added to the refused flags). Reading the file on the host is rejected.
+
+Approver: the user ("all recommended", 2026-12-07T18:46Z). Ruled out earlier and still out: filing parts separately; a non-bash entrypoint redesign or ADR.
