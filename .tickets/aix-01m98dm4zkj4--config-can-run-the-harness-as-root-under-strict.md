@@ -6,7 +6,7 @@ type: bug
 priority: 2
 mode: afk
 created: '2026-12-07T14:13:18.962920201Z'
-updated: '2026-12-07T18:46:59.690071274Z'
+updated: '2026-12-07T19:13:33.713274714Z'
 tags:
 - needs-triage
 ---
@@ -99,3 +99,16 @@ Decisions settled by the user (2026-12-07T18:46Z, user's words "all recommended"
 3. Refuse docker_args --env-file (added to the refused flags). Reading the file on the host is rejected.
 
 Approver: the user ("all recommended", 2026-12-07T18:46Z). Ruled out earlier and still out: filing parts separately; a non-bash entrypoint redesign or ADR.
+
+**2026-12-07T19:13:33.713274714Z**
+
+Decisions settled by the user (2026-12-07T19:13Z, user's words "all as recommended"), answering the two open decisions from the third refine --auto run:
+
+1. The entrypoint's root chown -R of ~/.local (templates.clj:474-475) follows mounts, so mounts: ["/etc:~/.local/x"] hands host /etc to the Sandbox user. Decision: in this ticket, make the entrypoint's recursive chowns stay out of mount points, and do the same for the other root writes under ~ (~/.bashrc, ~/.bash_aliases, ~/.m2, ~/.gitconfig, the --add-dir folder mkdir/ln), so no mount is refused for this. Rejected: refusing mount destinations under ~; filing it apart.
+2. CONTEXT.md "Refused entry" (line 101) is replaced by this text, approved verbatim by the user:
+
+"A `docker_args`, `mounts` or `env` entry that would weaken a **Sandbox**'s isolation or reach what the entrypoint does as root (privilege, capabilities, security options, a host namespace, another network or **Runtime**, a device, the Docker socket, the entrypoint or image, an env file, a mount over a system path, an env name the entrypoint or bash reads at startup), so the Sandbox does not start under any **Security profile** unless the **Global flag** `--unsafe-docker-args` lets it through. The list is fixed in aishell; config cannot shorten it."
+
+The refine's settled choice stands: system paths are /etc, /usr, /bin, /sbin, /lib, /lib32, /lib64, /libx32.
+
+Approver: the user ("all as recommended", 2026-12-07T19:13Z). Ruled out earlier and still out: filing parts separately (except two sibling tickets filed apart by the user's own mandate: the .aishell/Dockerfile rewrite and docker_args --gpus); a non-bash entrypoint redesign or ADR.
