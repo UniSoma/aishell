@@ -64,10 +64,11 @@ read-only bind, Docker cannot create it and the start fails.
   covers `~/.agents/skills` but lacks it, aishell creates the missing folders
   there before the start, owned by the user. It replaces the root-owned folders
   Docker would make, and it lets a read-only bind start. aishell leaves the
-  folders in place afterwards. The other write Playbooks make on the host is
+  folders in place afterwards. Playbooks make two other writes on the host:
   the **Playbook cache** under `~/.aishell/cache/playbooks/`, which a start
   fills on the host with the user's own git and credentials, outside the
-  Sandbox's Network mode.
+  Sandbox's Network mode, and the trust entry for Claude Code's `--add-dir`
+  folder in `~/.claude.json` (see the last amendment).
 - To edit Skills from inside the Sandbox, a user declares a folder as a
   Playbook and also mounts the same host folder read-write through `mounts`
   (`- ~/my-skills` under `playbooks`, `- ~/my-skills:~/my-skills` under
@@ -135,3 +136,45 @@ Consequences:
 - The start-time checks read the host folder. A Skill that is a link leading
   outside the Playbook passes them and shows as a dangling entry in the
   Sandbox.
+
+## Amendment: Claude Code's `--add-dir` folder is trusted in the host `~/.claude.json`
+
+Claude Code asks before it adds an `--add-dir` folder it has not trusted, and
+answering that prompt trusts the folder for one session only. It saves trust
+only as `projects["<path>"].hasTrustDialogAccepted: true` in `~/.claude.json`.
+Without that entry, every start with Playbook Skills asked about
+`/aishell/claude-playbooks`.
+
+On a start with Playbook Skills and Claude Code enabled, aishell sets that key
+for `/aishell/claude-playbooks` in the host `~/.claude.json`, once the start
+has passed every check that can stop it. The folder is aishell's own and holds
+only Skills the config declares, so the config already gives the consent the
+prompt asks for. Trust lets the folder's `.claude/` settings, hooks and
+plugins load, which a Harness in the Sandbox can already plant in the trusted
+project `.claude/`, so the entry adds no reach. On the host, `/aishell` does
+not exist.
+
+The write follows three rules:
+
+- **In place.** Each running Sandbox binds `~/.claude.json` as a single file,
+  by its inode (ADR 0001). Replacing the file would leave them writing to a
+  file the host no longer sees.
+- **Only when the key is not already true.** Every Claude Code session on the
+  host and in each Sandbox rewrites this file, so a read and write can lose a
+  concurrent save. Checking first keeps the write to once per machine.
+- **Never stopping the start.** A file that is missing, empty, not a JSON
+  object or not writable gets a warning, and Claude Code asks as before.
+
+- **Document the manual fix only (rejected).** Every user would meet the
+  prompt on every start until they found the troubleshooting entry. That entry
+  stays as the fallback.
+- **Write a temp file and rename it over `~/.claude.json` (rejected).** The
+  rename orphans the inode each running Sandbox has bound.
+- **Load Playbook Skills with `--plugin-dir` instead of `--add-dir` (not
+  taken).** A session-only plugin likely needs no trust, but Claude Code names
+  plugin Skills `<plugin>:<skill>`, unlike every other Harness.
+
+Consequences:
+
+- A start with Playbook Skills can write the host `~/.claude.json` once,
+  besides filling the Playbook cache.

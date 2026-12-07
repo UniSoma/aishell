@@ -935,6 +935,8 @@ Skills declared as Playbooks in `config.yaml` (see [playbooks](CONFIGURATION.md#
 
 `aishell exec claude ...` runs the command as you typed it, so it gets the Skills under `~/.agents/skills` but no `--add-dir`.
 
+Claude Code asks before it adds a folder you have not trusted, so aishell marks the `--add-dir` folder trusted in your host `~/.claude.json` before the start. If Claude still asks, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md#symptom-claude-asks-to-trust-aishellclaude-playbooks-on-every-start).
+
 ## Authentication Quick Reference
 
 ### OAuth Authentication

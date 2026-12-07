@@ -3,6 +3,7 @@
    Builds the full docker run command vector from config and runtime info."
   (:require [babashka.process :as p]
             [babashka.fs :as fs]
+            [cheshire.core :as json]
             [clojure.string :as str]
             [aishell.util :as util]
             [aishell.output :as output]
@@ -675,6 +676,13 @@
                         (:skill-mounts plan)))))
     []))
 
+(defn- harness-add-dir
+  "The plan's --add-dir folder when an enabled Harness takes an extra
+   directory flag, else nil."
+  [plan state]
+  (when (some :add-dir-flag (harness/enabled-harnesses state))
+    (playbook/claude-add-dir plan)))
+
 (defn- build-playbook-env-args
   "Build the env vars for the entrypoint: AISHELL_PLAYBOOK_LINKS, the
    space-separated <name>/<skill> pairs of the folder Playbook Skills to link
@@ -688,12 +696,12 @@
   (let [links (for [{:keys [name skills]} (:folder-roots plan)
                     skill skills]
                 (str name "/" skill))
-        add-dir (playbook/claude-add-dir plan)]
+        add-dir (harness-add-dir plan state)]
     (cond-> []
       (seq links)
       (into ["-e" (str "AISHELL_PLAYBOOK_LINKS=" (str/join " " links))])
 
-      (and add-dir (some :add-dir-flag (harness/enabled-harnesses state)))
+      add-dir
       (into ["-e" (str "AISHELL_CLAUDE_ADD_DIR=" add-dir)]))))
 
 (defn- ensure-playbook-host-dirs!
@@ -707,6 +715,32 @@
       (catch Exception e
         (output/error (str "Cannot create " dir " for Playbook Skills: " (.getMessage e)))))))
 
+(defn- trust-claude-add-dir!
+  "Mark `add-dir` trusted in the host ~/.claude.json, so Claude Code adds it
+   without asking on every start: --add-dir only trusts a folder for one
+   session, and the projects entry is where Claude saves trust.
+   Writes only when the key is not already true, keeping every other key:
+   every Claude Code session rewrites this file, so each read and write can
+   lose one of their saves. Writes in place: each running Sandbox binds this
+   file by its inode, so replacing the file would cut them off from the host
+   copy. A file that is
+   missing, not JSON or not shaped as expected, or a failed write, warns and
+   leaves the prompt in place; the start goes on."
+  [home add-dir]
+  (let [path (str (fs/path home ".claude.json"))
+        trust-key ["projects" add-dir "hasTrustDialogAccepted"]]
+    (try
+      (let [data (json/parse-string (slurp path))]
+        ;; An empty or null file reads as nil, which assoc-in would replace
+        ;; with a map holding only the trust key
+        (when-not (map? data)
+          (throw (ex-info "not a JSON object" {})))
+        (when-not (true? (get-in data trust-key))
+          (spit path (json/generate-string (assoc-in data trust-key true) {:pretty true}))))
+      (catch Exception e
+        (output/warn (str "Cannot mark " add-dir " trusted in " path ": " (.getMessage e)
+                          ". Claude Code will ask to trust it on start."))))))
+
 (defn- report-fetch
   "Say on stderr which Playbook pin is being fetched. Silent in JSON mode."
   [{:keys [playbook]}]
@@ -717,11 +751,13 @@
 (defn- build-docker-args-internal
   "Build the docker run argument vector shared by build-docker-args and
    build-docker-args-for-exec. Exits through output/error on a refused entry,
-   an error in the Playbook plan, a Playbook pin it cannot fetch or a host
-   folder it cannot create. Fetches missing Playbook pins into the Playbook
-   cache, prints the Playbook plan's warnings, creates its missing host
-   folders and stamps the last use of its cached pins before building, and
-   leaves out the `mounts` entries the plan drops."
+   an error in the Playbook plan, a Playbook pin it cannot fetch, a host
+   folder it cannot create, or an invalid security_profile, ports or
+   resources value. Fetches missing Playbook pins into the Playbook cache,
+   prints the Playbook plan's warnings, creates its missing host folders and
+   stamps the last use of its cached pins before building, and leaves out
+   the `mounts` entries the plan drops. Once the argv is built, marks the
+   --add-dir folder trusted in the host ~/.claude.json."
   [{:keys [project-dir image-tag config state git-identity skip-pre-start skip-interactive container-name tty-flags harness-volume-name unsafe-docker-args]}]
   ;; Refuse before anything below creates host config paths
   (validation/check-refused-entries! (refused-entries config) unsafe-docker-args)
@@ -736,100 +772,104 @@
         security-args (build-security-args (cfg/resolve-security-profile config))
         uid (get-uid)
         gid (get-gid)
-        container-home (util/container-home home)]
-    (-> ["docker" "run" "--rm" "--init"]
-        (into tty-flags)
-        (cond-> container-name (into ["--name" container-name]))
-        (into (let [mount-source (normalize-mount-source project-dir)
-                    mount-dest (if (fs/windows?) "/workspace" project-dir)]
-                [;; Project mount
-                 "-v" (str mount-source ":" mount-dest)
-                 "-w" mount-dest
-                 ;; User identity for entrypoint
-                 "-e" (str "LOCAL_UID=" uid)
-                 "-e" (str "LOCAL_GID=" gid)
-                 "-e" (str "LOCAL_HOME=" container-home)
-                 ;; Terminal settings
-                 "-e" (str "TERM=" (or (System/getenv "TERM") "xterm-256color"))
-                 "-e" (str "COLORTERM=" (or (System/getenv "COLORTERM") "truecolor"))]))
+        container-home (util/container-home home)
+        argv (-> ["docker" "run" "--rm" "--init"]
+                 (into tty-flags)
+                 (cond-> container-name (into ["--name" container-name]))
+                 (into (let [mount-source (normalize-mount-source project-dir)
+                             mount-dest (if (fs/windows?) "/workspace" project-dir)]
+                         [;; Project mount
+                          "-v" (str mount-source ":" mount-dest)
+                          "-w" mount-dest
+                          ;; User identity for entrypoint
+                          "-e" (str "LOCAL_UID=" uid)
+                          "-e" (str "LOCAL_GID=" gid)
+                          "-e" (str "LOCAL_HOME=" container-home)
+                          ;; Terminal settings
+                          "-e" (str "TERM=" (or (System/getenv "TERM") "xterm-256color"))
+                          "-e" (str "COLORTERM=" (or (System/getenv "COLORTERM") "truecolor"))]))
 
-        ;; Git worktree support: mount the shared .git directory if in a worktree
-        ;; Without this, git inside the container can't follow the gitdir pointer
-        (into (if-let [git-common-dir (detect-worktree-git-dir project-dir)]
-                ["-v" (str (normalize-mount-source git-common-dir) ":"
-                           (if (fs/windows?) (fs/unixify git-common-dir) git-common-dir))]
-                []))
+                 ;; Git worktree support: mount the shared .git directory if in a worktree
+                 ;; Without this, git inside the container can't follow the gitdir pointer
+                 (into (if-let [git-common-dir (detect-worktree-git-dir project-dir)]
+                         ["-v" (str (normalize-mount-source git-common-dir) ":"
+                                    (if (fs/windows?) (fs/unixify git-common-dir) git-common-dir))]
+                         []))
 
-        ;; Git identity
-        (cond-> (:name git-identity)
-          (into ["-e" (str "GIT_AUTHOR_NAME=" (:name git-identity))
-                 "-e" (str "GIT_COMMITTER_NAME=" (:name git-identity))]))
-        (cond-> (:email git-identity)
-          (into ["-e" (str "GIT_AUTHOR_EMAIL=" (:email git-identity))
-                 "-e" (str "GIT_COMMITTER_EMAIL=" (:email git-identity))]))
+                 ;; Git identity
+                 (cond-> (:name git-identity)
+                   (into ["-e" (str "GIT_AUTHOR_NAME=" (:name git-identity))
+                          "-e" (str "GIT_COMMITTER_NAME=" (:name git-identity))]))
+                 (cond-> (:email git-identity)
+                   (into ["-e" (str "GIT_AUTHOR_EMAIL=" (:email git-identity))
+                          "-e" (str "GIT_COMMITTER_EMAIL=" (:email git-identity))]))
 
-        ;; Harness config mounts (only enabled harnesses)
-        (into (build-harness-config-mounts state project-dir config))
+                 ;; Harness config mounts (only enabled harnesses)
+                 (into (build-harness-config-mounts state project-dir config))
 
-        ;; GCP credentials file mount (only when Gemini enabled)
-        (into (or (build-gcp-credentials-mount state) []))
+                 ;; GCP credentials file mount (only when Gemini enabled)
+                 (into (or (build-gcp-credentials-mount state) []))
 
-        ;; API keys (only enabled harnesses)
-        (into (build-api-env-args state))
+                 ;; API keys (only enabled harnesses)
+                 (into (build-api-env-args state))
 
-        ;; Harness volume mount (volume-mounted harness tools)
-        (into (build-harness-volume-args harness-volume-name config))
-        (into (build-harness-env-args harness-volume-name))
+                 ;; Harness volume mount (volume-mounted harness tools)
+                 (into (build-harness-volume-args harness-volume-name config))
+                 (into (build-harness-env-args harness-volume-name))
 
-        ;; VSCode server volume: every Sandbox when VSCode is enabled, never exec
-        (cond-> (and (:with-vscode state) (not skip-interactive))
-          (into ["-v" (str vol/vscode-server-volume ":" container-home "/.vscode-server")]))
+                 ;; VSCode server volume: every Sandbox when VSCode is enabled, never exec
+                 (cond-> (and (:with-vscode state) (not skip-interactive))
+                   (into ["-v" (str vol/vscode-server-volume ":" container-home "/.vscode-server")]))
 
-        ;; Harness aliases for interactive shell use
-        ;; Skipped for non-interactive launches such as exec
-        (cond-> (not skip-interactive)
-          (into (build-harness-alias-env-args config state (playbook/claude-add-dir plan))))
+                 ;; Harness aliases for interactive shell use
+                 ;; Skipped for non-interactive launches such as exec
+                 (cond-> (not skip-interactive)
+                   (into (build-harness-alias-env-args config state (playbook/claude-add-dir plan))))
 
-        ;; Config: mounts, less those the Playbook plan leaves out
-        (cond-> mounts
-          (into (build-mount-args mounts)))
+                 ;; Config: mounts, less those the Playbook plan leaves out
+                 (cond-> mounts
+                   (into (build-mount-args mounts)))
 
-        ;; Playbook Skills: after mounts, so they sit over a host ~/.agents
-        (into (build-playbook-args plan home))
+                 ;; Playbook Skills: after mounts, so they sit over a host ~/.agents
+                 (into (build-playbook-args plan home))
 
-        ;; Config: env
-        (cond-> (:env config)
-          (into (build-env-args (:env config))))
+                 ;; Config: env
+                 (cond-> (:env config)
+                   (into (build-env-args (:env config))))
 
-        ;; Harness-owned runtime environment overrides ordinary config env
-        (into (build-harness-runtime-env-args state))
+                 ;; Harness-owned runtime environment overrides ordinary config env
+                 (into (build-harness-runtime-env-args state))
 
-        ;; Playbook env after config env, so config cannot override it
-        (into (build-playbook-env-args plan state))
+                 ;; Playbook env after config env, so config cannot override it
+                 (into (build-playbook-env-args plan state))
 
-        ;; Config: ports
-        (cond-> (:ports config)
-          (into (build-port-args (:ports config))))
+                 ;; Config: ports
+                 (cond-> (:ports config)
+                   (into (build-port-args (:ports config))))
 
-        ;; Config: pre_start (passed to entrypoint via env var)
-        ;; Entrypoint handles execution: sh -c "$PRE_START" > /tmp/pre-start.log 2>&1 &
-        (cond-> (and (:pre_start config) (not skip-pre-start))
-          (into ["-e" (str "PRE_START=" (:pre_start config))]))
+                 ;; Config: pre_start (passed to entrypoint via env var)
+                 ;; Entrypoint handles execution: sh -c "$PRE_START" > /tmp/pre-start.log 2>&1 &
+                 (cond-> (and (:pre_start config) (not skip-pre-start))
+                   (into ["-e" (str "PRE_START=" (:pre_start config))]))
 
-        ;; Unset PRE_START if skip-pre-start is true
-        (cond-> skip-pre-start
-          (into ["-e" "PRE_START="]))
+                 ;; Unset PRE_START if skip-pre-start is true
+                 (cond-> skip-pre-start
+                   (into ["-e" "PRE_START="]))
 
-        ;; Security profile, then resources: both before docker_args, so a
-        ;; flag there wins
-        (into security-args)
-        (into (build-resource-args (:resources config)))
+                 ;; Security profile, then resources: both before docker_args, so a
+                 ;; flag there wins
+                 (into security-args)
+                 (into (build-resource-args (:resources config)))
 
-        ;; Config: docker_args (must be before image)
-        (into (docker-arg-tokens config))
+                 ;; Config: docker_args (must be before image)
+                 (into (docker-arg-tokens config))
 
-        ;; Image tag (must be last before command)
-        (conj image-tag))))
+                 ;; Image tag (must be last before command)
+                 (conj image-tag))]
+    ;; Last, so a start that stops on its config never writes the file
+    (when-let [add-dir (harness-add-dir plan state)]
+      (trust-claude-add-dir! home add-dir))
+    argv))
 
 (defn build-docker-args
   "Build complete docker run argument vector.

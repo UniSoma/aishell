@@ -434,6 +434,40 @@ If you still see warnings:
 
 This does not affect `claude_isolation: shared` mode, where the whole `~/.claude` directory is mounted as one bind mount.
 
+### Symptom: Claude asks to trust `/aishell/claude-playbooks` on every start
+
+When your config declares Playbooks, an `aishell claude` start shows this prompt:
+
+```
+Adding a new directory:
+
+ /aishell/claude-playbooks
+
+ This session hasn't worked here before. Is this a directory you created or one you trust?
+```
+
+**Cause:** Claude Code does not read `~/.agents/skills`, so aishell passes it `/aishell/claude-playbooks` with `--add-dir` to deliver your Playbook Skills (see [Playbook Skills](HARNESSES.md#playbook-skills)). Claude Code asks before it adds a folder you have not trusted, and answering "Yes, add it" trusts the folder for that session only. Claude Code saves trust in `~/.claude.json`, which aishell mounts from your host.
+
+On a start with Playbook Skills and Claude Code enabled, aishell marks the folder trusted in your host `~/.claude.json` before the Sandbox starts, so you should see this prompt only when that failed. aishell then prints a warning starting `Cannot mark /aishell/claude-playbooks trusted in`, with the reason, such as a `~/.claude.json` that is not valid JSON or that you cannot write.
+
+**Resolution:** Fix the cause the warning names and start again, or trust the folder by hand. The folder has the same path in every project, so one answer covers all your projects.
+
+1. Start a shell in a Sandbox whose config declares Playbooks.
+2. Start Claude Code inside the folder and accept the trust dialog:
+   ```bash
+   cd /aishell/claude-playbooks && claude
+   ```
+3. Exit Claude Code.
+
+Or set the trust key yourself, on the host or in a Sandbox, while no Claude Code session is running. Claude Code rewrites `~/.claude.json` and can overwrite the change otherwise.
+
+```bash
+jq '.projects["/aishell/claude-playbooks"].hasTrustDialogAccepted = true' ~/.claude.json > ~/.claude.json.tmp \
+  && cat ~/.claude.json.tmp > ~/.claude.json && rm ~/.claude.json.tmp
+```
+
+The `cat` writes into the existing file instead of replacing it, which a Sandbox needs because `~/.claude.json` is a single-file bind mount there.
+
 ---
 
 ## Volume Issues

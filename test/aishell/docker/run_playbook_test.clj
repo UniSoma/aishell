@@ -7,7 +7,8 @@
             [babashka.process :as p]
             [aishell.util :as util]
             [aishell.docker.run :as run]
-            [aishell.output :as output]))
+            [aishell.output :as output]
+            [cheshire.core :as json]))
 
 (defn- write-skill!
   "Create skills/<folder>/SKILL.md under playbook-dir, named `skill-name`
@@ -342,3 +343,112 @@
             (fs/set-last-modified-time dir old)
             (is (boolean (:argv (build-outcome builder home project config {}))))
             (is (pos? (compare (fs/last-modified-time dir) old)))))))))
+
+
+(defn- claude-json
+  "The parsed ~/.claude.json under `home`, keys as strings."
+  [home]
+  (json/parse-string (slurp (str (fs/path home ".claude.json")))))
+
+(deftest a-start-with-playbook-skills-trusts-the-add-dir-folder-in-claude-json
+  (with-home-and-project
+    (fn [home project]
+      (write-skill! (fs/path project "pb") "alpha")
+      (spit (str (fs/path home ".claude.json"))
+            (json/generate-string {"numStartups" 3
+                                   "projects" {"/other" {"hasTrustDialogAccepted" false}
+                                               "/aishell/claude-playbooks" {"allowedTools" ["x"]
+                                                                            "hasTrustDialogAccepted" false}}}))
+      (build-outcome :sandbox home project {:playbooks ["pb"]} {:with-claude true})
+      (is (= {"numStartups" 3
+              "projects" {"/other" {"hasTrustDialogAccepted" false}
+                          "/aishell/claude-playbooks" {"allowedTools" ["x"]
+                                                       "hasTrustDialogAccepted" true}}}
+             (claude-json home))))))
+
+(defn- inode
+  "The inode number of `path`."
+  [path]
+  (java.nio.file.Files/getAttribute (fs/path path) "unix:ino" (make-array java.nio.file.LinkOption 0)))
+
+(deftest the-trust-key-is-written-in-place-and-only-once
+  (with-home-and-project
+    (fn [home project]
+      (write-skill! (fs/path project "pb") "alpha")
+      (let [path (str (fs/path home ".claude.json"))]
+        (spit path "{\"projects\": {}}")
+        (testing "the first start rewrites the existing file, keeping its inode"
+          (let [before (inode path)]
+            (build-outcome :sandbox home project {:playbooks ["pb"]} {:with-claude true})
+            (is (true? (get-in (claude-json home) ["projects" "/aishell/claude-playbooks" "hasTrustDialogAccepted"])))
+            (is (= before (inode path)))))
+        (testing "a later start leaves the file alone once the key is true"
+          (let [content "{\"projects\": {\"/aishell/claude-playbooks\": {\"hasTrustDialogAccepted\": true}}}"
+                old-time (java.nio.file.attribute.FileTime/fromMillis 1000000)]
+            (spit path content)
+            (fs/set-last-modified-time path old-time)
+            (doseq [builder [:sandbox :exec]]
+              (build-outcome builder home project {:playbooks ["pb"]} {:with-claude true}))
+            (is (= content (slurp path)))
+            (is (= old-time (fs/last-modified-time path)))))))))
+
+(deftest a-missing-claude-json-is-seeded-then-trusted
+  (with-home-and-project
+    (fn [home project]
+      (write-skill! (fs/path project "pb") "alpha")
+      (build-outcome :sandbox home project {:playbooks ["pb"]} {:with-claude true})
+      (is (= {"projects" {"/aishell/claude-playbooks" {"hasTrustDialogAccepted" true}}}
+             (claude-json home))))))
+
+(deftest claude-json-is-untouched-without-playbook-skills-or-claude
+  (with-home-and-project
+    (fn [home project]
+      (write-skill! (fs/path project "pb") "alpha")
+      (fs/create-dirs (fs/path project "empty"))
+      (let [path (str (fs/path home ".claude.json"))]
+        (doseq [[label config state] [["no Playbooks" {} {:with-claude true}]
+                                      ["a Playbook with no Skills" {:playbooks ["empty"]} {:with-claude true}]
+                                      ["Claude not enabled" {:playbooks ["pb"]} {:with-codex true}]]]
+          (testing label
+            (spit path "{}")
+            (build-outcome :sandbox home project config state)
+            (is (= "{}" (slurp path)))))))))
+
+(deftest a-claude-json-it-cannot-update-warns-and-the-start-goes-on
+  (with-home-and-project
+    (fn [home project]
+      (write-skill! (fs/path project "pb") "alpha")
+      (let [path (str (fs/path home ".claude.json"))]
+        (doseq [[label content] [["not JSON" "{not json"]
+                                 ["empty" ""]
+                                 ["null" "null"]
+                                 ["a top-level list" "[1, 2]"]
+                                 ["projects not a map" "{\"projects\": \"x\"}"]
+                                 ["the entry not a map" "{\"projects\": {\"/aishell/claude-playbooks\": 5}}"]]]
+          (testing label
+            (spit path content)
+            (let [{:keys [argv error]} (build-outcome :sandbox home project {:playbooks ["pb"]} {:with-claude true})]
+              (is (some? argv))
+              (is (str/includes? error (str "Cannot mark /aishell/claude-playbooks trusted in " path)))
+              (is (= content (slurp path))))))
+        (testing "a failed write"
+          (spit path "{}")
+          (fs/set-posix-file-permissions path "r--r--r--")
+          (let [{:keys [argv error]} (build-outcome :sandbox home project {:playbooks ["pb"]} {:with-claude true})]
+            (is (some? argv))
+            (is (str/includes? error "Cannot mark /aishell/claude-playbooks trusted"))
+            (is (= "{}" (slurp path)))))))))
+
+(deftest a-start-that-stops-on-its-config-leaves-claude-json-alone
+  (with-home-and-project
+    (fn [home project]
+      (write-skill! (fs/path project "pb") "alpha")
+      (let [path (str (fs/path home ".claude.json"))]
+        (doseq [[label config] [["an invalid security_profile" {:security_profile "bogus"}]
+                                ["a bad ports entry" {:ports ["not-a-port"]}]]]
+          (testing label
+            (spit path "{}")
+            (is (nil? (:argv (build-outcome :sandbox home project
+                                            (assoc config :playbooks ["pb"])
+                                            {:with-claude true}))))
+            (is (= "{}" (slurp path)))))))))
