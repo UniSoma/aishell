@@ -269,6 +269,12 @@
       (doseq [entry ["https://example.com/pb.git#v1.0" "https://example.com/pb.git#"]]
         (is (str/includes? (first (:errors (resolve-in {:playbooks [entry]} home project)))
                            "full commit sha")))
+      (testing "a folder whose name holds a # is told that # marks a git entry"
+        (fs/create-dirs (fs/path project "team#skills"))
+        (doseq [entry ["./team#skills" {:source "./team#skills"}]]
+          (let [[error :as errors] (:errors (resolve-in {:playbooks [entry]} home project))]
+            (is (= 1 (count errors)) (pr-str entry))
+            (is (str/includes? error "a # marks a git Playbook, <url>#<full commit sha>") (pr-str entry)))))
       (finally (fs/delete-tree home) (fs/delete-tree project)))))
 
 (deftest an-uncached-git-pin-is-listed-for-fetching
@@ -517,9 +523,12 @@
         (is (= ["alpha" "beta" "gamma"]
                (mapv :name (:skills (resolve-in {:playbooks [{:source "pb" :skills ["alpha"]} "pb"]}
                                                 home project))))))
-      (testing "a later duplicate keeps the first entry's name, and another explicit name is an error"
-        (is (has-error? (resolve-in {:playbooks ["pb" {:source "pb" :name "x"}]} home project) "pb" "x"))
-        (is (= [] (:errors (resolve-in {:playbooks ["pb" {:source "pb" :name "pb"}]} home project)))))
+      (testing "an explicit name wins over no name, in either order"
+        (doseq [entries [["pb" {:source "pb" :name "x"}]
+                         [{:source "pb" :name "x"} "pb"]]]
+          (let [plan (resolve-in {:playbooks entries} home project)]
+            (is (= [] (:errors plan)) (pr-str entries))
+            (is (= #{"x"} (set (map :playbook-name (:skills plan)))) (pr-str entries)))))
       (testing "two different explicit names for one Playbook are an error"
         (is (has-error? (resolve-in {:playbooks [{:source "pb" :name "x"} {:source "pb" :name "y"}]} home project)
                         "pb" "x" "y")))))))

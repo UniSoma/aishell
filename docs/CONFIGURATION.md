@@ -1227,7 +1227,7 @@ claude_shared_paths:
 **Values:** Each entry is a **Playbook**, either a git repository held at a commit or a local folder:
 
 - `<url>#<sha>` is a git Playbook. The URL is everything before the last `#` and can be anything git accepts, such as `https://github.com/team/playbook.git` or `git@github.com:team/playbook.git`. The part after `#` is the **Playbook pin**: the full 40-character commit sha. A tag, a branch or a short sha is refused, because those can move; put the human label in a YAML comment.
-- Any other entry is a path to a local folder. In the project config a relative path is read against the project folder; in the global config, against `~/.aishell/`. `~` expands to your home folder.
+- Any other entry is a path to a local folder, so a folder whose path holds a `#` cannot be a Playbook. In the project config a relative path is read against the project folder; in the global config, against `~/.aishell/`. `~` expands to your home folder.
 - A map entry takes the keys `source`, `pin`, `skills` and `name`, and no others. `source` with `pin` means the same as the string `<source>#<pin>`, so `pin` is the full commit sha; `source` alone means the same as the string `<source>`. `skills` lists the Skills to take from the Playbook; without it, every Skill is taken. `name` names the Playbook; without it, the name is the folder's basename or the repository's (`playbook` for `git@github.com:team/playbook.git`). A name, given or taken from the basename, must follow the Agent Skills name rule, like a Skill folder: only `a-z`, `0-9` and `-`, not starting or ending with `-`, no `--`, at most 64 characters. A folder Playbook's name becomes part of a container path, `/aishell/playbooks/<name>`.
 
 **Names and duplicates:**

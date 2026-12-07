@@ -207,7 +207,8 @@
 
       (not (re-matches #"[0-9a-fA-F]{40}" pin))
       {:error (str "Playbook " label ": pin \"" pin "\" is not a full commit sha;"
-                   " a git Playbook is held at the full 40-character commit sha")}
+                   " a # marks a git Playbook, <url>#<full commit sha>,"
+                   " held at the full 40-character commit sha")}
 
       :else
       {:url url :sha (str/lower-case pin)})))
@@ -324,17 +325,18 @@
 
 (defn- dedupe-playbooks
   "Collapse Playbooks with the same :key into the first, unioning their
-   filters and keeping its name; a later one with another explicit name is an
-   error. Returns {:playbooks :errors}."
+   filters. An explicit name on either one names the result; two different
+   explicit names are an error. Returns {:playbooks :errors}."
   [playbooks]
   (reduce (fn [{:keys [playbooks errors] :as acc} pb]
             (if-let [i (first (keep-indexed #(when (= (:key %2) (:key pb)) %1) playbooks))]
-              (let [kept (nth playbooks i)
-                    kept-name (or (:name kept) (:default-name kept))]
-                (if (and (:name pb) (not= kept-name (:name pb)))
+              (let [kept (nth playbooks i)]
+                (if (and (:name kept) (:name pb) (not= (:name kept) (:name pb)))
                   (assoc acc :errors (conj errors (str "Playbook " (:label kept) " is declared twice, named "
-                                                       kept-name " and " (:name pb))))
-                  (assoc acc :playbooks (assoc playbooks i (update kept :filter union-filters (:filter pb))))))
+                                                       (:name kept) " and " (:name pb))))
+                  (assoc acc :playbooks (assoc playbooks i (-> kept
+                                                               (update :filter union-filters (:filter pb))
+                                                               (update :name #(or % (:name pb))))))))
               (assoc acc :playbooks (conj playbooks pb))))
           {:playbooks [] :errors []}
           playbooks))
