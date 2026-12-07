@@ -6,7 +6,7 @@ type: bug
 priority: 2
 mode: afk
 created: '2026-12-07T14:13:18.962920201Z'
-updated: '2026-12-07T15:00:15.366158584Z'
+updated: '2026-12-07T18:40:19.047661676Z'
 tags:
 - needs-triage
 ---
@@ -79,3 +79,13 @@ Second path to the same class, through config `env` (aishell@f2329dc). aishell e
 Decision: the fix also refuses config `env` names that start with `AISHELL_`, under the same rule (no config value sets an input the root entrypoint reads), in both the map and the list form of `env`.
 
 Test to add: a config `env` map and a config `env` list setting `AISHELL_CLAUDE_ADD_DIR` in a start with no Playbook plan are refused.
+
+**2026-12-07T18:40:19.047661676Z**
+
+Decisions settled by the user (2026-12-07T18:40Z, Iris session), after the earlier refine --auto failed on the class sweep:
+
+1. Widen this ticket ("(a)", user, 2026-12-07). Besides the three fixes (aishell emits its own entrypoint -e inputs last, after config env and docker_args; --entrypoint refused in docker_args), the ticket also refuses config env names that bash and the dynamic loader read (BASH_ENV, ENV, LD_* and the like; the refine settles the exact list), and refuses config mounts, docker_args -v and --mount destinations over image system paths (the entrypoint, gosu, /etc, /usr and the like; the refine settles the exact list).
+2. These refusals apply under every security profile, like the existing refused flags ("every", user, 2026-12-07).
+3. Refuse config env names that start with AISHELL_ ("yes", user, 2026-12-07). This approves the AISHELL_ decision in the 2026-12-07T15:00 note.
+
+Ruled out by the user: keeping the three fixes and filing the rest as separate tickets; a non-bash entrypoint redesign or ADR.
