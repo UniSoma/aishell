@@ -26,7 +26,7 @@
             [aishell.util :as util]
             [aishell.update-check :as update-check]))
 
-(def version "4.6.0")
+(def version "5.0.0")
 
 (defn print-version []
   (println (str "aishell " version)))
