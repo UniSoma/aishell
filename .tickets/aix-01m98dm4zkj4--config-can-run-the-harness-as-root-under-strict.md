@@ -6,7 +6,7 @@ type: bug
 priority: 2
 mode: afk
 created: '2026-12-07T14:13:18.962920201Z'
-updated: '2026-12-07T19:13:33.713274714Z'
+updated: '2026-12-07T19:17:59.450519672Z'
 tags:
 - needs-triage
 ---
@@ -112,3 +112,40 @@ Decisions settled by the user (2026-12-07T19:13Z, user's words "all as recommend
 The refine's settled choice stands: system paths are /etc, /usr, /bin, /sbin, /lib, /lib32, /lib64, /libx32.
 
 Approver: the user ("all as recommended", 2026-12-07T19:13Z). Ruled out earlier and still out: filing parts separately (except two sibling tickets filed apart by the user's own mandate: the .aishell/Dockerfile rewrite and docker_args --gpus); a non-bash entrypoint redesign or ADR.
+
+**2026-12-07T19:17:59.450519672Z**
+
+Fourth refine --auto run (2026-12-07T19:17Z): result fail, nothing rewritten. The decisions of 18:40, 18:46 and 19:13 cover the slice except the two siblings below. Each needs more than the default mechanism, so each is a yours-tier decision. The next run reads them here.
+
+### Open decision 1: a mount destination that reaches a system path through a symlink
+
+The 19:13 note refuses mount destinations over /etc, /usr, /bin, /sbin, /lib, /lib32, /lib64 and /libx32. Docker resolves a bind destination's symlinks inside the container root, after the shallower mounts are in place. Docker sorts mounts by depth, so the project mount is in place first. A Harness can create `<project>/l -> /usr/local/bin` in the read-write project mount and write `mounts: ["<project>/payload:<project>/l/entrypoint.sh"]` in the Local config. The destination string is under the project, so a check on the text passes it, but the next start mounts the payload over the entrypoint, and that runs as root. A link to /etc works the same way through /etc/ld.so.preload. The same door is open through any Harness-writable host bind, such as ~/.claude. This was read from Docker's and runc's mount code, not observed: the sandbox has no Docker.
+
+Options:
+- (a) Resolve each config destination (mounts, -v/--volume, --mount dst/target, --tmpfs) on the host where it falls under a host bind of the same start (the project mount, the worktree git dir, Harness config mounts, other config mounts), following symlinks as Docker does inside the container root. Refuse it when the result is a system path.
+- (b) Refuse a config destination under a host bind of the same start when any part of its path that exists on the host is a symlink. No emulation of Docker's resolution.
+- (c) Refuse every config destination that lies inside another bind of the start. This also refuses ordinary nested mounts, such as a cache mount at <project>/node_modules.
+
+Recommended: (b). It is the smallest check that closes the door, it needs no copy of Docker's resolution rules, and legitimate destinations rarely pass through a symlink. All three options are checks, not a mechanism: a Harness in a second running Sandbox of the same project can swap a symlink between the check and docker run, and the Docker CLI has no option to stop a destination from following symlinks. Related: aix-01m8ce7kxcxe already plans to judge mount sources by their resolved path, for the daemon socket.
+
+### Open decision 2: the entrypoint's root writes in /tmp
+
+/tmp is not a system path, and the 19:13 decision covers only root writes under ~. As root, the entrypoint runs `rm -f /tmp/bbin*` and the sentinel rm, `touch` and `chown` /tmp/aishell.entrypoint-done (chown follows symlinks), and in the pre_start subshell the `> /tmp/pre-start.log` redirect, `touch /tmp/pre-start.done` and `echo > /tmp/pre-start.failed` (templates.clj:589-638). With `mounts: ["<project>/t:/tmp"]` that directory is Harness-writable and not sticky, so the kernel's protected_symlinks does not apply. A planted `pre-start.log -> /etc/ld.so.preload` makes root create that file and fill it with pre_start's output. The next root process in the container loads the library: the bootstrap probe's `docker exec` from `aishell ps` (bootstrap.clj:86) is one.
+
+Options:
+- (a) Make every entrypoint write and unlink in /tmp as the Sandbox user through gosu, the pre_start log redirect included. A mount over /tmp then gets only writes the user could make. Nothing is refused and `aishell ps` keeps working.
+- (b) Add /tmp to the refused system paths. This changes the list the earlier refine settled.
+- (c) Skip the /tmp writes when /tmp is a mount, the same rule as ~. `aishell ps` would then never report such a Sandbox as ready.
+
+Recommended: (a). It keeps the 19:13 choice of refusing no mount for root writes, and it keeps readiness working.
+
+### Siblings counted as covered by the decisions already made
+
+- The bootstrap probe `docker exec <container> sh -c ...` (bootstrap.clj:86) runs as root with the container's env, so config `env: {PATH: <project>/bin:...}` decides which `sh` runs as root. This is covered by the 18:46 mechanism (root steps run with a fixed PATH and a cleaned environment): the probe runs /bin/sh by absolute path with `-e PATH=` set to a fixed value.
+- `docker_args --health-cmd` runs its command as root, the image's default user, outside the entrypoint. This is covered by the mechanism that refuses --entrypoint and --env-file: add `--health-cmd` to refused-docker-flags.
+- `--tmpfs` and `--mount type=tmpfs|volume|image` destinations are covered by the 18:40 destination refusal on system paths.
+- The ~/.local chown also descends into the opencode Harness config mount at ~/.local/share/opencode (harness.clj:75). This is covered by the 19:13 rule that root writes stay out of mount points. A mount at ~ itself puts every write under ~ inside a mount, so the 19:13 check applies to each target's containing filesystem as well as the target itself.
+
+Filed apart by the user's mandate, not part of this ticket: the .aishell/Dockerfile rewrite and docker_args --gpus.
+
+host_needed_to_land (this run's reading): no. The criteria can be checked with argv and refusal tests and with tests of the entrypoint text. The container-side checks (uid under strict, a mount left un-chowned) run on the host after landing.
