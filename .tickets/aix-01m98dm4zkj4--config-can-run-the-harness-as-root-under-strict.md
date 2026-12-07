@@ -6,7 +6,7 @@ type: bug
 priority: 2
 mode: afk
 created: '2026-12-07T14:13:18.962920201Z'
-updated: '2026-12-07T19:18:18.961334907Z'
+updated: '2026-12-07T19:25:23.384990315Z'
 tags:
 - needs-triage
 links:
@@ -152,3 +152,25 @@ Recommended: (a). It keeps the 19:13 choice of refusing no mount for root writes
 Filed apart by the user's mandate, not part of this ticket: the .aishell/Dockerfile rewrite and docker_args --gpus.
 
 host_needed_to_land (this run's reading): no. The criteria can be checked with argv and refusal tests and with tests of the entrypoint text. The container-side checks (uid under strict, a mount left un-chowned) run on the host after landing.
+
+**2026-12-07T19:25:23.384990315Z**
+
+Decision settled by the user (2026-12-07T19:25Z, user's word "agree"), on the option Iris put after the fourth refine --auto run: "(B) Land now: land what's already decided as this ticket and file the remaining ways in as one follow-up ticket", with "(C) as the follow-up ticket". C: the entrypoint drops root before reading any config-controlled path or variable, recorded as an ADR.
+
+This ticket's slice is exactly what the notes of 15:00, 18:40, 18:46 and 19:13 decide:
+- aishell emits its own entrypoint -e inputs last, after config env and docker_args;
+- refused docker_args flags: --entrypoint, --env-file, and positional tokens that would become the image or its command;
+- refused config env names: AISHELL_*, the names bash reads at startup (BASH_ENV, ENV, SHELLOPTS, BASHOPTS, BASH_FUNC_*), LD_*;
+- the entrypoint's root steps run in a cleaned environment with a fixed PATH;
+- refused mount destinations over the system paths /etc, /usr, /bin, /sbin, /lib, /lib32, /lib64, /libx32;
+- root chowns and writes under ~ skip mount points;
+- the approved CONTEXT.md "Refused entry" text;
+- all of it under every Security profile, with --unsafe-docker-args as the override.
+
+The fourth refine's open decisions are resolved as "moved to the follow-up ticket":
+1. Open decision 1 (a mount destination that reaches a system path through a symlink): moved to the follow-up ticket.
+2. Open decision 2 (the entrypoint's root writes in /tmp): moved to the follow-up ticket.
+
+Any further way in that a later refine of this ticket finds also goes to the follow-up ticket, not back to the user; it counts as outcome-settled by this decision.
+
+Approver: the user ("agree", 2026-12-07T19:25Z).
