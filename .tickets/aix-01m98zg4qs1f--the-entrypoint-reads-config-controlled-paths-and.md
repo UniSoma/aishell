@@ -6,7 +6,7 @@ type: bug
 priority: 2
 mode: hitl
 created: '2026-12-07T19:25:42.009101731Z'
-updated: '2026-12-07T19:32:47.863818225Z'
+updated: '2026-12-07T19:55:05.192449955Z'
 tags:
 - security
 links:
@@ -15,6 +15,8 @@ links:
 ---
 
 ## Description
+
+
 
 
 
@@ -38,7 +40,9 @@ From the fourth refine --auto run of aix-01m98dm4zkj4 (its 2026-12-07T19:17Z not
 5. Root processes outside aishell's code that inherit the container environment, such as any command VS Code's attach runs through `docker exec` before it switches to `remoteUser`. Not checked: whether VS Code runs anything as root there.
 6. The `pi_packages` install container (src/aishell/pi.clj:55-90) runs `/tools/npm/bin/pi` as root, with `PATH=/tools/npm/bin:...`, from the Harness volume, which a Sandbox mounts read-write when `pi_packages` is set (src/aishell/docker/run.clj, `build-harness-volume-args`), and the install leaves `chmod -R a+rwX /tools`. A Harness can replace that file from inside a Sandbox and have it run as root at the next install, in a container with the default capabilities and the host `~/.pi` bound. The same volume also carries a planted tool into every other Sandbox that shares it.
 
-Items 3 to 6 were found by the fifth refine --auto run of aix-01m98dm4zkj4 (2026-12-07), after the user's decision B.
+7. `usermod -u` in the entrypoint's root setup changes the owner of every file under the user's old home, `/home/developer`, that belongs to uid 1000, and shadow's walk does not stop at a mount point. A config mount under `/home/developer` (on Windows hosts that folder is the Sandbox home, so every mount under `~` sits there) on a host whose uid is not 1000 hands the host files of uid 1000 inside that mount to the Sandbox user. Read from shadow's `usermod.c` and `chowndir.c`, not observed. Found by the cold skeptic of aix-01m98dm4zkj4's landing.
+
+Items 3 to 6 were found by the fifth refine --auto run of aix-01m98dm4zkj4 (2026-12-07), after the user's decision B; item 7 by that ticket's landing.
 
 Any further way in that a refine of aix-01m98dm4zkj4 finds is added to this list.
 
@@ -50,4 +54,5 @@ Any further way in that a refine of aix-01m98dm4zkj4 finds is added to this list
 ### Checking it
 
 Container-side checks (the Harness uid under `strict`, a planted symlink left untouched by root) need Docker on the host.
+
 

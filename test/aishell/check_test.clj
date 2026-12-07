@@ -241,7 +241,16 @@
 (deftest security-check-passes-a-clean-config
   (let [[result out] (security-report {:docker_args ["--hostname=x"]})]
     (is (not= :fail result))
-    (is (str/includes? out "No refused docker_args or mounts"))))
+    (is (str/includes? out "No refused docker_args, mounts or env entries"))))
+
+(deftest security-check-fails-on-entries-that-reach-the-root-entrypoint
+  (let [[result out] (security-report {:env {:LD_PRELOAD "/x.so"}
+                                       :mounts ["/x:/etc"]
+                                       :docker_args ["--entrypoint=bash"]})]
+    (is (= :fail result))
+    (is (str/includes? out "env: LD_PRELOAD"))
+    (is (str/includes? out "mounts: /x:/etc"))
+    (is (str/includes? out "docker_args: --entrypoint=bash"))))
 
 
 (def ^:private check-playbooks #'check/check-playbooks)

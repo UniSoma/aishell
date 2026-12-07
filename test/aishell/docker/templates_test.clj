@@ -30,65 +30,147 @@
   []
   (apply dissoc (into {} (System/getenv)) ["AISHELL_CLAUDE_ADD_DIR" "AISHELL_PLAYBOOK_LINKS"]))
 
-(defn- claude-add-dir-block
-  "The entrypoint's AISHELL_CLAUDE_ADD_DIR block, from its if to its fi."
-  []
+(defn- entrypoint-function
+  "The entrypoint's shell function `name`, from its name to its closing brace."
+  [name]
   (let [s templates/entrypoint-script
-        start (str/index-of s "if [ -n \"${AISHELL_CLAUDE_ADD_DIR:-}\" ]; then")
-        end (str/index-of s "\nfi\n" start)]
-    (subs s start (+ end 4))))
+        start (str/index-of s (str "\n" name "() {\n"))
+        end (str/index-of s "\n}\n" start)]
+    (subs s (inc start) (+ end 3))))
+
+(defn- run-functions!
+  "Run `script` with bash -euc after the entrypoint functions `names`, with
+   the process env minus the Sandbox's variables, plus `env`."
+  [names script env]
+  (p/shell {:out :string :err :string
+            :env (merge (env-without-sandbox-vars) env)}
+           "bash" "-euc" (str (str/join "\n" (map entrypoint-function names)) "\n" script)))
+
+(defn- id [flag]
+  (str/trim (:out (p/shell {:out :string} "id" flag))))
+
+(defn- mountinfo!
+  "Write a mountinfo file listing / and each of `mount-points` under dir. Returns its path."
+  [dir mount-points]
+  (let [path (str (fs/path dir "mountinfo"))]
+    (spit path (apply str "22 1 0:1 / / rw - overlay overlay rw\n"
+                      (map-indexed (fn [i mp] (str (+ 30 i) " 22 0:2 / " mp " rw - ext4 /dev/sda rw\n"))
+                                   mount-points)))
+    path))
+
+(deftest in-mount-finds-a-mount-point-at-or-above-a-path
+  (let [dir (str (fs/create-temp-dir))
+        mi (mountinfo! dir ["/home/u/.local/share/opencode" "/home/u/my\\040dir" "/mnt/h"])
+        in? (fn [path]
+              (zero? (:exit (p/shell {:continue true :out :string :err :string}
+                                     "bash" "-c" (str (entrypoint-function "mount_points") "\n"
+                                                      (entrypoint-function "in_mount") "\n"
+                                                      "in_mount \"$1\" \"$2\"")
+                                     "in_mount" mi path))))]
+    (try
+      (is (in? "/home/u/.local/share/opencode"))
+      (is (in? "/home/u/.local/share/opencode/x"))
+      (is (in? "/home/u/my dir/f") "an escaped space in mountinfo")
+      (is (in? "/mnt/h"))
+      (is (not (in? "/mnt/hh")))
+      (is (not (in? "/home/u")))
+      (is (not (in? "/home/u/.local")))
+      (is (not (in? "/")) "/ itself does not count")
+      (finally (fs/delete-tree dir)))))
+
+(defn- stub-bin!
+  "A folder holding stubs for chown_tree: a stat that puts every path on
+   filesystem 5, a find that lists the tree with each path at or under one of
+   $OTHER_FS (one per line) on filesystem 9, and a chown that logs the paths
+   it gets to $CHOWN_LOG. Returns the folder."
+  [dir]
+  (let [bin (fs/create-dirs (fs/path dir "bin"))]
+    (spit (str (fs/path bin "stat")) "#!/bin/bash\necho 5\n")
+    (spit (str (fs/path bin "find"))
+          (str "#!/bin/bash\n"
+               "/usr/bin/find \"$1\" -print0 | while IFS= read -r -d '' p; do\n"
+               "  d=5\n"
+               "  while IFS= read -r m; do\n"
+               "    [ -n \"$m\" ] && case \"$p/\" in \"$m\"/*) d=9 ;; esac\n"
+               "  done <<< \"$OTHER_FS\"\n"
+               "  printf '%s %s\\0' \"$d\" \"$p\"\n"
+               "done\n"))
+    (spit (str (fs/path bin "chown"))
+          "#!/bin/bash\nprintf '%s\\n' \"$3\" >> \"$CHOWN_LOG\"\n")
+    (doseq [f ["stat" "find" "chown"]]
+      (fs/set-posix-file-permissions (fs/path bin f) "rwxr-xr-x"))
+    (str bin)))
+
+(defn- chowned
+  "The paths the entrypoint functions `names`, then `script`, hand to chown,
+   sorted, with each path in `other-fs` and everything under it on another
+   filesystem, as a mount is."
+  [dir names script env other-fs]
+  (let [log (str (fs/path dir "chown.log"))]
+    (run-functions! names script
+                    (merge {"PATH" (str (stub-bin! dir) ":" (System/getenv "PATH"))
+                            "OTHER_FS" (str/join "\n" other-fs)
+                            "CHOWN_LOG" log "USER_ID" "1" "GROUP_ID" "2"}
+                           env))
+    (sort (str/split-lines (slurp log)))))
+
+(deftest chown-tree-leaves-out-mounts-inside-the-folder
+  (let [dir (str (fs/create-temp-dir))
+        tree (str (fs/path dir "local"))]
+    (try
+      (doseq [d ["share/opencode/x" "share/a[b]" "share/ab" "bin"]]
+        (fs/create-dirs (fs/path tree d)))
+      (spit (str (fs/path tree "share/a[b]/secret")) "")
+      (spit (str (fs/path tree "share/ab/f")) "")
+      (spit (str (fs/path tree "bin/shadow")) "")
+      (testing "a mounted folder, a mounted single file and a mount whose name holds glob characters are left out, its look-alike sibling kept"
+        (is (= (sort (map #(str tree %) ["" "/bin" "/share" "/share/ab" "/share/ab/f"]))
+               (chowned dir ["chown_tree"] (str "chown_tree " tree) {}
+                        [(str tree "/share/opencode") (str tree "/share/a[b]") (str tree "/bin/shadow")]))))
+      (finally (fs/delete-tree dir)))))
 
 (deftest entrypoint-links-the-claude-add-dir-to-agents-skills
   (let [home (str (fs/create-temp-dir))
         add-dir (str (fs/path home "claude-playbooks"))
-        id (fn [flag] (str/trim (:out (p/shell {:out :string} "id" flag))))
-        run-block! (fn [env]
-                     (p/shell {:out :string :err :string
-                               :env (merge (env-without-sandbox-vars)
-                                           {"HOME" home "USER_ID" (id "-u") "GROUP_ID" (id "-g")} env)}
-                              "bash" "-euc" (claude-add-dir-block)))]
+        mi (mountinfo! home [])
+        run-block! (fn [env mountinfo]
+                     (run-functions! ["mount_points" "in_mount" "chown_tree" "link_claude_add_dir"]
+                                     (str "link_claude_add_dir " mountinfo)
+                                     (merge {"HOME" home "USER_ID" (id "-u") "GROUP_ID" (id "-g")} env)))]
     (try
       (fs/create-dirs (fs/path home ".agents" "skills"))
       (testing "with the env var set, the folder's .claude/skills links to ~/.agents/skills"
-        (run-block! {"AISHELL_CLAUDE_ADD_DIR" add-dir})
+        (run-block! {"AISHELL_CLAUDE_ADD_DIR" add-dir} mi)
         (let [link (fs/path add-dir ".claude" "skills")]
           (is (fs/sym-link? link))
           (is (= (str (fs/path home ".agents" "skills")) (str (fs/read-link link))))))
       (testing "a second run leaves the same link"
-        (run-block! {"AISHELL_CLAUDE_ADD_DIR" add-dir})
+        (run-block! {"AISHELL_CLAUDE_ADD_DIR" add-dir} mi)
         (is (= (str (fs/path home ".agents" "skills"))
                (str (fs/read-link (fs/path add-dir ".claude" "skills"))))))
       (testing "without the env var nothing is created"
         (fs/delete-tree add-dir)
-        (run-block! {})
+        (run-block! {} mi)
+        (is (not (fs/exists? add-dir))))
+      (testing "a folder in a mount is left alone"
+        (run-block! {"AISHELL_CLAUDE_ADD_DIR" add-dir} (mountinfo! home [home]))
+        (is (not (fs/exists? add-dir))))
+      (testing "a mount at the link is left alone"
+        (run-block! {"AISHELL_CLAUDE_ADD_DIR" add-dir} (mountinfo! home [(str add-dir "/.claude")]))
         (is (not (fs/exists? add-dir))))
       (finally (fs/delete-tree home)))))
-
-(defn- playbook-links-block
-  "The entrypoint's AISHELL_PLAYBOOK_LINKS block, from its if to its fi."
-  []
-  (let [s templates/entrypoint-script
-        start (str/index-of s "if [ -n \"${AISHELL_PLAYBOOK_LINKS:-}\" ]; then")
-        end (str/index-of s "\nfi\n" start)]
-    (subs s start (+ end 4))))
 
 (deftest entrypoint-links-each-folder-playbook-skill-into-agents-skills
   (let [home (str (fs/create-temp-dir))
         skills (fs/path home ".agents" "skills")
-        id (fn [flag] (str/trim (:out (p/shell {:out :string} "id" flag))))
         run-block! (fn [env]
-                     (p/shell {:out :string :err :string
-                               :env (merge (env-without-sandbox-vars) {"HOME" home "USER_ID" (id "-u") "GROUP_ID" (id "-g")} env)}
-                              "bash" "-euc" (playbook-links-block)))]
+                     (run-functions! ["link_playbook_skills"] "link_playbook_skills" (merge {"HOME" home} env)))]
     (try
       (fs/create-dirs skills)
       (testing "each <name>/<skill> becomes ~/.agents/skills/<skill>, pointing into the root bind"
         (run-block! {"AISHELL_PLAYBOOK_LINKS" "team/alpha mine/beta"})
         (is (= "/aishell/playbooks/team/skills/alpha" (str (fs/read-link (fs/path skills "alpha")))))
         (is (= "/aishell/playbooks/mine/skills/beta" (str (fs/read-link (fs/path skills "beta"))))))
-      (testing "the block comes before the AISHELL_CLAUDE_ADD_DIR block"
-        (is (< (str/index-of templates/entrypoint-script "AISHELL_PLAYBOOK_LINKS")
-               (str/index-of templates/entrypoint-script "AISHELL_CLAUDE_ADD_DIR"))))
       (testing "a pair outside the name rule is skipped, so no link lands outside ~/.agents/skills"
         (fs/create-dirs (fs/path home "victim"))
         (spit (str (fs/path home "victim" "file")) "keep")
@@ -108,3 +190,43 @@
         (run-block! {})
         (is (empty? (fs/list-dir skills))))
       (finally (fs/delete-tree home)))))
+
+(deftest the-add-dir-chown-leaves-out-mount-points-inside-the-folder
+  (let [dir (str (fs/create-temp-dir))
+        add-dir (str (fs/path dir "claude-playbooks"))]
+    (try
+      (fs/create-dirs (fs/path add-dir ".claude" "x"))
+      (spit (str (fs/path add-dir ".claude" "x" "f")) "")
+      (is (= (sort [add-dir (str add-dir "/.claude") (str add-dir "/.claude/skills")])
+             (chowned dir ["mount_points" "in_mount" "chown_tree" "link_claude_add_dir"]
+                      (str "link_claude_add_dir " (mountinfo! dir []))
+                      {"HOME" dir "AISHELL_CLAUDE_ADD_DIR" add-dir}
+                      [(str add-dir "/.claude/x")])))
+      (finally (fs/delete-tree dir)))))
+
+(deftest root-commands-run-with-only-the-entrypoint-inputs-and-a-fixed-path
+  (let [out (:out (run-functions! ["as_root_clean"]
+                                  "ROOT_PATH=/usr/bin:/bin USER_HOME=/home/u USER_ID=7 GROUP_ID=8\nas_root_clean /usr/bin/env"
+                                  {"LD_PRELOAD" "/x.so" "PATH" (str "/evil:" (System/getenv "PATH"))
+                                   "GIT_CONFIG_GLOBAL" "/x" "AISHELL_CLAUDE_ADD_DIR" "/aishell/claude-playbooks"}))]
+    (is (= #{"PATH=/usr/bin:/bin" "HOME=/home/u" "USER_ID=7" "GROUP_ID=8"
+             "AISHELL_CLAUDE_ADD_DIR=/aishell/claude-playbooks"}
+           (set (str/split-lines out))))))
+
+(deftest every-root-step-goes-through-as-root-clean
+  (let [s templates/entrypoint-script
+        top-level (->> (str/split-lines s)
+                       (remove #(re-find #"^\s*#" %))
+                       (str/join "\n"))]
+    (testing "gosu is called by path"
+      (is (str/includes? s "GOSU=/usr/local/bin/gosu"))
+      (is (str/includes? s "exec \"$GOSU\" \"$USER_ID:$GROUP_ID\" \"$@\""))
+      (is (not (re-find #"(?m)^\s*(exec )?gosu " top-level))))
+    (testing "root setup, the pre_start sentinel and the entrypoint sentinel run cleaned"
+      (is (str/includes? s "as_root_clean /bin/bash -c \"set -e"))
+      (is (str/includes? s "as_root_clean touch /tmp/pre-start.done"))
+      (is (str/includes? s "as_root_clean /bin/sh -c 'touch /tmp/aishell.entrypoint-done")))
+    (testing "the writes under ~ the Sandbox user can make run as the Sandbox user"
+      (is (str/includes? s "as_user /bin/bash -c \"set -e")))
+    (testing "the script parses"
+      (is (zero? (:exit (p/shell {:in s :out :string :err :string :continue true} "bash" "-n")))))))

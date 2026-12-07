@@ -73,9 +73,15 @@
                       (when (seq k) [k (or v "")]))))
             (str/split-lines out)))))
 
+(def probe-path
+  "The PATH the probe's shell runs with. docker exec runs as root with the
+   container's environment, which config env can set."
+  "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+
 (defn- read-sentinels
-  "Probe sentinels in container via `docker exec`. Returns
-   {:entrypoint-done? bool :done? bool :failed? bool}; nil on failure."
+  "Probe sentinels in container via `docker exec`, running /bin/sh with
+   probe-path. Returns {:entrypoint-done? bool :done? bool :failed? bool}; nil
+   on failure."
   [container-name]
   (let [script (str "if [ -f /tmp/aishell.entrypoint-done ]; then echo entrypoint; fi\n"
                     "if [ -f /tmp/pre-start.done ]; then echo done; fi\n"
@@ -83,7 +89,7 @@
                     "true")
         {:keys [exit out]}
         (p/shell {:out :string :err :string :continue true}
-                 "docker" "exec" container-name "sh" "-c" script)]
+                 "docker" "exec" "-e" (str "PATH=" probe-path) container-name "/bin/sh" "-c" script)]
     (when (zero? exit)
       (let [tokens (set (map str/trim (str/split-lines out)))]
         {:entrypoint-done? (contains? tokens "entrypoint")

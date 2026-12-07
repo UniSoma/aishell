@@ -453,7 +453,9 @@ token, or a mounted ssh-agent socket, avoids exposing the keys themselves.
 
 **Merge behavior:** Global and project mounts concatenate (both apply).
 
-**Security warning:** Mounting sensitive paths (e.g., `/`, `/etc/passwd`, `~/.aws`, `~/.ssh` private keys) triggers warnings. A mount whose host path names `docker.sock` is refused: it would let the Sandbox control the Docker daemon. Put `--unsafe-docker-args` before the command (`aishell --unsafe-docker-args claude`) to let it through; `--unsafe` does not.
+**Security warning:** Mounting sensitive paths (e.g., `/`, `/etc/passwd`, `~/.aws`, `~/.ssh` private keys) triggers warnings.
+
+**Refused entries:** A mount whose host path names `docker.sock` is refused: it would let the Sandbox control the Docker daemon. So is a mount whose container path is `/`, or is or lies under `/etc`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64` or `/libx32`, where the entrypoint, `gosu` and the files the dynamic loader reads live; a source-only entry such as `/usr/share/fonts` mounts at its host path, so it counts too. Mounts under your home are not refused: the entrypoint's root writes under your home skip mount points. Put `--unsafe-docker-args` before the command (`aishell --unsafe-docker-args claude`) to let it through; `--unsafe` does not.
 
 **SSH Keys Security Note:**
 
@@ -521,12 +523,15 @@ env:
 
 **Merge behavior:** Global and project envs shallow-merge (project keys override global).
 
+**Refused names:** a name that starts with `AISHELL_` or `LD_`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, or a name that starts with `BASH_FUNC_` stops the launch, in either format and in a `docker_args` `-e` or `--env` value. aishell sets the `AISHELL_` names for its entrypoint, the dynamic loader reads the `LD_` names, and bash reads the rest before the entrypoint's first line, all as root. This holds under every [security_profile](#security_profile); only `--unsafe-docker-args` before the command lets them through. Other names reach your processes only: the entrypoint runs its root steps with only its own variables in the environment and a fixed `PATH`.
+
 **Precedence:** `env` < Harness update policy < `docker_args`. Each enabled
 Harness contributes fixed variables aishell owns — `DISABLE_AUTOUPDATER=1`
 (Claude Code), `COPILOT_AUTO_UPDATE=false` (GitHub Copilot CLI),
 `PI_SKIP_VERSION_CHECK=true` (pi) — and those are set after `env`, so an `env`
-entry of the same name does not take effect. `docker_args` comes last and wins
-over both. See [ADR 0008](adr/0008-harness-owned-runtime-environment-precedence.md).
+entry of the same name does not take effect. `docker_args` comes after both and
+wins over them; only the entrypoint's own inputs follow it (see
+[docker_args](#docker_args)). See [ADR 0008](adr/0008-harness-owned-runtime-environment-precedence.md).
 
 **Common use cases:**
 
@@ -619,8 +624,7 @@ docker_args:
 
 **Merge behavior:** Global and project docker_args concatenate (both apply).
 
-**Precedence:** these flags are emitted last, so `-e` flags here override both
-`env` and the fixed update policy aishell sets per Harness. That makes
+**Precedence:** these flags come after `env` and the fixed update policy aishell sets per Harness, so `-e` flags here override both. Only the entrypoint's own inputs (`LOCAL_UID`, `LOCAL_GID`, `LOCAL_HOME` and the Playbook variables) come after them. That makes
 `docker_args` the deliberate escape hatch — re-enabling a Harness self-updater
 inside a Sandbox with a read-only, pinned Harness volume is on you. See [ADR 0008](adr/0008-harness-owned-runtime-environment-precedence.md).
 
@@ -636,7 +640,14 @@ inside a Sandbox with a read-only, pinned Harness volume is on you. See [ADR 000
 | `--pid`, `--userns`, `--ipc`, `--uts`, `--cgroupns` | Joins a host namespace |
 | `--device`, `--device-cgroup-rule` | Exposes host devices |
 | `--volumes-from` | Mounts another container's volumes |
+| `--entrypoint` | Replaces the entrypoint, which switches to your user |
+| `--env-file` | Sets variables aishell cannot check |
+| `--health-cmd` | Runs a command as root outside the entrypoint |
 | any entry naming `docker.sock` | Lets the Sandbox control the Docker daemon |
+| a token Docker would read as the image or its command, such as `ubuntu` after the flags, or `--` | Replaces the image or the command |
+| a flag that takes a value with none after it, such as a trailing `-e` | Docker takes the token aishell puts after it as its value |
+| `-e`/`--env` with a [refused name](#env) | Reaches what the entrypoint or bash reads as root |
+| `-v`/`--volume`, `--mount` or `--tmpfs` with a container path over a system path ([mounts](#mounts)) | Replaces files the entrypoint runs as root |
 
 The only way past is the Global flag `--unsafe-docker-args`, put before the command (`aishell --unsafe-docker-args claude`). It prints one warning for each entry it lets through, on every start. `--unsafe` does not apply. The list is fixed in aishell; config cannot shorten it ([ADR 0006](adr/0006-harden-on-docker-with-an-egress-proxy.md)). `aishell check` reports refused entries as failures.
 

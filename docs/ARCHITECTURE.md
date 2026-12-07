@@ -294,6 +294,7 @@ The run phase executes a harness (or shell) in a container with project files mo
 │ Container Execution                      │
 │ entrypoint.sh:                           │
 │ 1. Create user matching host UID/GID    │
+│    (root steps: own env, fixed PATH)    │
 │ 2. Setup home directory                 │
 │ 3. Run pre_start command (if configured)│
 │ 4. Validate TERM (fallback xterm-256color)│
@@ -395,7 +396,8 @@ Each namespace handles one concern:
    - Supports custom patterns and allowlists
 
 2. **Validation layer (aishell.validation):** Config safety checks
-   - Refuses `docker_args` that weaken isolation (--privileged, --cap-add, --network, host namespaces, devices, docker.sock) and mounts of docker.sock, unless `--unsafe-docker-args` comes before the command
+   - Refuses `docker_args` that weaken isolation (--privileged, --cap-add, --network, host namespaces, devices, docker.sock) or reach what the entrypoint does as root (--entrypoint, --env-file, --health-cmd, a token Docker reads as the image or command, a flag left without its value), mounts of docker.sock, container paths of / or over system paths (/etc, /usr, /bin, /sbin, /lib*), and env names the entrypoint or bash reads at startup (AISHELL_*, LD_*, BASH_ENV, ENV, SHELLOPTS, BASHOPTS, BASH_FUNC_*), unless `--unsafe-docker-args` comes before the command
+   - `aishell.docker.run` emits the entrypoint's own inputs (LOCAL_UID, LOCAL_GID, LOCAL_HOME, AISHELL_PLAYBOOK_LINKS, AISHELL_CLAUDE_ADD_DIR) after config env and docker_args, just before the image, so the value Docker keeps for each is aishell's
    - Warns about dangerous mounts (/, /etc/passwd, ~/.aws, SSH private keys)
 
 3. **Security profile (aishell.docker.run):** Restrictions every Sandbox runs under, chosen with `security_profile` ([ADR 0006](adr/0006-harden-on-docker-with-an-egress-proxy.md))

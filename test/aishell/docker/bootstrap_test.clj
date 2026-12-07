@@ -1,6 +1,15 @@
 (ns aishell.docker.bootstrap-test
   (:require [clojure.test :refer [deftest is testing]]
+            [babashka.process :as p]
             [aishell.docker.bootstrap :as bootstrap]))
+
+(deftest the-probe-runs-bin-sh-with-a-fixed-path
+  (let [calls (atom [])]
+    (with-redefs [p/shell (fn [_opts & args] (swap! calls conj (vec args)) {:exit 0 :out "entrypoint\n"})]
+      (is (= {:entrypoint-done? true :done? false :failed? false}
+             (#'bootstrap/read-sentinels "c1"))))
+    (is (= ["docker" "exec" "-e" (str "PATH=" bootstrap/probe-path) "c1" "/bin/sh" "-c"]
+           (subvec (first @calls) 0 7)))))
 
 (deftest derive-state-pending-when-entrypoint-not-done
   (testing "entrypoint-done? false → :pending regardless of all other state"

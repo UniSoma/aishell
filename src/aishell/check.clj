@@ -208,7 +208,7 @@
         (when (seq errors) :fail)))))
 
 (defn- check-security
-  "Report the active Security profile, refused docker_args and mounts entries,
+  "Report the active Security profile, refused docker_args, mounts and env entries,
    and dangerous mount paths. Returns :fail when the profile is invalid or an
    entry is refused, since a launch would exit on either."
   [cfg]
@@ -220,7 +220,7 @@
     (if-let [entries (seq (docker-run/refused-entries cfg))]
       (doseq [{:keys [key entry]} entries]
         (fail! (str "Refused " key ": " entry " (aishell --unsafe-docker-args lets it through)")))
-      (print-status :ok "No refused docker_args or mounts"))
+      (print-status :ok "No refused docker_args, mounts or env entries"))
     (when-let [mounts (:mounts cfg)]
       (doseq [msg (validation/check-dangerous-mounts mounts)]
         (print-status :warn msg)))

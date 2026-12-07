@@ -292,15 +292,31 @@
   [config]
   (mapv util/expand-vars (tokenize-docker-args (:docker_args config))))
 
+(defn- config-env-names
+  "The variable name of each config env entry, in map, list or single-string
+   form, as Docker reads it."
+  [env]
+  (cond
+    (map? env) (map (comp validation/env-name name) (keys env))
+    (string? env) [(validation/env-name env)]
+    :else (map validation/env-name env)))
+
 (defn refused-entries
-  "The config's docker_args and mounts entries a Sandbox may not start with
-   (see validation/refused-entries), read as a launch reads them: docker_args
-   tokenized and expanded, mounts reduced to their expanded host source."
+  "The config's docker_args, mounts and env entries a Sandbox may not start
+   with (see validation/refused-entries), read as a launch reads them:
+   docker_args tokenized and expanded, mounts reduced to their expanded host
+   source and their container destination, env to its variable names."
   [config]
-  (validation/refused-entries
-   {:docker-args (docker-arg-tokens config)
-    :mount-sources (map #(util/expand-path (first (util/parse-mount-string (str %))))
-                        (:mounts config))}))
+  (let [mounts (map str (:mounts config))]
+    (validation/refused-entries
+     {:docker-args (docker-arg-tokens config)
+      :mount-sources (map #(util/expand-path (first (util/parse-mount-string %))) mounts)
+      :mount-destinations (map (fn [entry]
+                                 (let [[source dest] (util/parse-mount-string entry)
+                                       dest (util/mount-dest (util/expand-path source) dest)]
+                                   [entry (first (str/split dest #":"))]))
+                               mounts)
+      :env-names (config-env-names (:env config))})))
 
 (defn- build-harness-volume-args
   "Build -v flag for harness volume mount.
@@ -866,10 +882,6 @@
                          [;; Project mount
                           "-v" (str mount-source ":" mount-dest)
                           "-w" mount-dest
-                          ;; User identity for entrypoint
-                          "-e" (str "LOCAL_UID=" uid)
-                          "-e" (str "LOCAL_GID=" gid)
-                          "-e" (str "LOCAL_HOME=" container-home)
                           ;; Terminal settings
                           "-e" (str "TERM=" (or (System/getenv "TERM") "xterm-256color"))
                           "-e" (str "COLORTERM=" (or (System/getenv "COLORTERM") "truecolor"))]))
@@ -925,9 +937,6 @@
                  ;; Harness-owned runtime environment overrides ordinary config env
                  (into (build-harness-runtime-env-args state))
 
-                 ;; Playbook env after config env, so config cannot override it
-                 (into (build-playbook-env-args plan state))
-
                  ;; Config: ports
                  (cond-> (:ports config)
                    (into (build-port-args (:ports config))))
@@ -949,6 +958,13 @@
                  ;; Config: docker_args (must be before image)
                  (into (docker-arg-tokens config))
 
+                 ;; The entrypoint's inputs, after config env and docker_args, so
+                 ;; the value Docker keeps for each is aishell's
+                 (into ["-e" (str "LOCAL_UID=" uid)
+                        "-e" (str "LOCAL_GID=" gid)
+                        "-e" (str "LOCAL_HOME=" container-home)])
+                 (into (build-playbook-env-args plan state))
+
                  ;; Image tag (must be last before command)
                  (conj image-tag))]
     ;; Last, so a start that stops on its config never writes the file.
@@ -969,7 +985,7 @@
    - skip-pre-start: When true, disable pre_start hooks
    - container-name: Value for --name, or nil
    - harness-volume-name: Harness volume to mount, or nil
-   - unsafe-docker-args: When true, let refused docker_args and mounts entries
+   - unsafe-docker-args: When true, let refused docker_args, mounts and env entries
      through with a warning each; otherwise exit 1 through output/error on
      them (see validation/check-refused-entries!). An invalid security_profile
      exits 1 either way.
@@ -1007,7 +1023,7 @@
    - config: Parsed config map from config.clj (or nil)
    - git-identity: {:name \"...\" :email \"...\"} from read-git-identity
    - tty?: When true, allocate TTY (-it); when false, stdin only (-i)
-   - unsafe-docker-args: When true, let refused docker_args and mounts entries
+   - unsafe-docker-args: When true, let refused docker_args, mounts and env entries
      through with a warning each; otherwise exit 1 through output/error on
      them (see validation/check-refused-entries!). An invalid security_profile
      exits 1 either way.

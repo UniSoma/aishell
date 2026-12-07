@@ -88,21 +88,29 @@
         (testing "a skills list links only the Skills it selects"
           (let [argv (:argv (build-outcome :sandbox home project {:playbooks [{:source "pb" :skills ["beta"]}]} {}))]
             (is (some #{"AISHELL_PLAYBOOK_LINKS=pb/beta"} (flag-values argv "-e")))))
-        (testing "config env cannot override the links"
+        (testing "config env cannot set the links"
+          (is (str/includes? (:error (build-outcome :sandbox home project
+                                                    {:playbooks ["pb"] :env ["AISHELL_PLAYBOOK_LINKS=pb/evil"]} {}))
+                             "env: AISHELL_PLAYBOOK_LINKS")))
+        (testing "the links come after docker_args"
           (let [argv (:argv (build-outcome :sandbox home project
-                                           {:playbooks ["pb"] :env ["AISHELL_PLAYBOOK_LINKS=pb/evil"]} {}))
+                                           {:playbooks ["pb"] :docker_args ["--hostname=box"]} {}))
                 idx (fn [s] (.indexOf ^java.util.List argv s))]
-            (is (< (idx "AISHELL_PLAYBOOK_LINKS=pb/evil") (idx "AISHELL_PLAYBOOK_LINKS=pb/alpha pb/beta")))))
+            (is (< (idx "--hostname=box") (idx "AISHELL_PLAYBOOK_LINKS=pb/alpha pb/beta")))))
         (testing "claude's alias carries --add-dir"
           (is (some #(and (str/starts-with? % "HARNESS_ALIAS_CLAUDE=")
                           (str/includes? % "--add-dir=/aishell/claude-playbooks"))
                     (:argv (build-outcome :sandbox home project {:playbooks ["pb"]} {:with-claude true})))))
-        (testing "config env cannot override the --add-dir env var"
+        (testing "config env cannot set the --add-dir env var, and it comes after docker_args"
+          (is (str/includes? (:error (build-outcome :sandbox home project
+                                                    {:playbooks ["pb"] :env ["AISHELL_CLAUDE_ADD_DIR="]}
+                                                    {:with-claude true}))
+                             "env: AISHELL_CLAUDE_ADD_DIR"))
           (let [argv (:argv (build-outcome :sandbox home project
-                                           {:playbooks ["pb"] :env ["AISHELL_CLAUDE_ADD_DIR="]}
+                                           {:playbooks ["pb"] :docker_args ["--hostname=box"]}
                                            {:with-claude true}))
                 idx (fn [s] (.indexOf ^java.util.List argv s))]
-            (is (< (idx "AISHELL_CLAUDE_ADD_DIR=") (idx "AISHELL_CLAUDE_ADD_DIR=/aishell/claude-playbooks")))))
+            (is (< (idx "--hostname=box") (idx "AISHELL_CLAUDE_ADD_DIR=/aishell/claude-playbooks")))))
         (testing "without Claude there is no --add-dir folder"
           (let [argv (:argv (build-outcome :sandbox home project {:playbooks ["pb"]} {:with-codex true}))]
             (is (not-any? #(str/starts-with? % "AISHELL_CLAUDE_ADD_DIR=") argv))

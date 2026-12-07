@@ -437,128 +437,230 @@ CMD [\"/bin/bash\"]
 (def entrypoint-script
   "#!/bin/bash
 # entrypoint.sh - User setup with gosu
-# Adjusts the pre-created developer user to match the host user's UID/GID
+# Adjusts the pre-created developer user to match the host user's UID/GID.
+#
+# This shell starts as root with the container's environment, which config
+# env and docker_args can set; aishell refuses the names bash reads at
+# startup. The shell itself runs only builtins and two programs by absolute
+# path, /usr/bin/env and gosu. Every other program it runs as root goes
+# through as_root_clean, with only the entrypoint's own inputs in its
+# environment and a fixed PATH, so no config value picks a program, a loader
+# or a library that root runs. The writes the Sandbox user can make anyway run
+# as the Sandbox user through gosu, and the config environment reaches the
+# Sandbox user's processes, such as pre_start and the command.
 
 set -e
 
-# Read UID/GID/HOME from environment variables
+GOSU=/usr/local/bin/gosu
+ROOT_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# aishell puts LOCAL_UID, LOCAL_GID, LOCAL_HOME, AISHELL_PLAYBOOK_LINKS and
+# AISHELL_CLAUDE_ADD_DIR after config env and docker_args on the docker argv,
+# and refuses AISHELL_ names in config, so these values are aishell's unless
+# --unsafe-docker-args lets a config AISHELL_ name through.
 USER_ID=${LOCAL_UID:-1000}
 GROUP_ID=${LOCAL_GID:-1000}
 USER_HOME=${LOCAL_HOME:-/home/developer}
-USERNAME=developer
+WORKDIR=$PWD
 
-# Adjust developer group GID to match host (skip if already correct)
-CURRENT_GID=$(id -g $USERNAME)
-if [ \"$CURRENT_GID\" != \"$GROUP_ID\" ]; then
-    groupmod -g \"$GROUP_ID\" developer 2>/dev/null || true
-fi
+# Run a command as root with only the entrypoint's own inputs in its
+# environment and ROOT_PATH as its PATH
+as_root_clean() {
+    /usr/bin/env -i PATH=\"$ROOT_PATH\" HOME=\"$USER_HOME\" \\
+        USER_ID=\"$USER_ID\" GROUP_ID=\"$GROUP_ID\" \\
+        AISHELL_CLAUDE_ADD_DIR=\"${AISHELL_CLAUDE_ADD_DIR:-}\" \\
+        \"$@\"
+}
 
-# Adjust developer user UID to match host (skip if already correct)
-CURRENT_UID=$(id -u $USERNAME)
-if [ \"$CURRENT_UID\" != \"$USER_ID\" ]; then
-    usermod -u \"$USER_ID\" developer 2>/dev/null || true
-fi
+# Run a command as the Sandbox user, with the container's environment
+as_user() {
+    \"$GOSU\" \"$USER_ID:$GROUP_ID\" \"$@\"
+}
 
-# Update home directory if different from default
-usermod -d \"$USER_HOME\" developer 2>/dev/null || true
+# Print each mount point in the mountinfo file $1, one per line. mountinfo
+# writes a space, tab, newline or backslash in a path as \\ooo.
+mount_points() {
+    local mp
+    while read -r _ _ _ _ mp _; do
+        case \"$mp\" in
+            *\\\\*) mp=$(printf '%b' \"$(printf '%s' \"$mp\" | sed 's/\\\\\\([0-7][0-7][0-7]\\)/\\\\0\\1/g')\") ;;
+        esac
+        printf '%s\\n' \"$mp\"
+    done < \"$1\"
+}
 
-ACTUAL_USER=developer
-# Use LOCAL_HOME if provided, otherwise fall back to passwd entry
-export HOME=${LOCAL_HOME:-$(getent passwd \"$USER_ID\" | cut -d: -f6)}
+# True when the path $2, or a folder above it other than /, is a mount point
+# in the mountinfo file $1. Config mounts and Harness config mounts hold host
+# files, so root writes into none of them.
+in_mount() {
+    local mp
+    while IFS= read -r mp; do
+        [ \"$mp\" = / ] && continue
+        case \"$2/\" in
+            \"$mp\"/*) return 0 ;;
+        esac
+    done < <(mount_points \"$1\")
+    return 1
+}
 
-# Ensure home directory exists with correct ownership
-mkdir -p \"$HOME\"
-chown \"$USER_ID:$GROUP_ID\" \"$HOME\"
+# Give the Sandbox user every file under the folder $1 that sits on the same
+# filesystem as $1. A config or Harness config mount inside it, a folder or a
+# single file, is on another filesystem, so neither it nor anything under it
+# changes owner; -xdev keeps find from walking into it.
+chown_tree() {
+    local dev d f
+    dev=$(stat -c %d \"$1\")
+    find \"$1\" -xdev -printf '%D %p\\0' | while IFS=' ' read -r -d '' d f; do
+        if [ \"$d\" = \"$dev\" ]; then
+            chown -h \"$USER_ID:$GROUP_ID\" \"$f\"
+        fi
+    done
+}
 
-# Create XDG standard directories (apps expect these to be writable)
-mkdir -p \"$HOME/.local/state\" \"$HOME/.local/share\" \"$HOME/.local/bin\"
-chown -R \"$USER_ID:$GROUP_ID\" \"$HOME/.local\"
-
-# Sync shared bbin + Maven caches to the host UID so the developer user
-# can install/remove packages at runtime (build-time runs as root).
-for dir in /usr/local/share/bbin \\
-           /usr/local/share/m2 \\
-           /usr/local/share/gitlibs \\
-           /usr/local/share/clojure-config \\
-           /usr/local/share/deps.clj; do
-    if [ -d \"$dir\" ]; then
-        chown -R \"$USER_ID:$GROUP_ID\" \"$dir\"
+# Playbook Skills for Claude Code, which does not read ~/.agents/skills:
+# aishell sets AISHELL_CLAUDE_ADD_DIR when the start has Playbook Skills and
+# passes the same folder to Claude with --add-dir (ADR 0014). Skipped when the
+# link, or a folder above it, is a mount point in the mountinfo file $1; the
+# chown leaves out every mount point inside the folder.
+link_claude_add_dir() {
+    if [ -n \"${AISHELL_CLAUDE_ADD_DIR:-}\" ] && ! in_mount \"$1\" \"$AISHELL_CLAUDE_ADD_DIR/.claude/skills\"; then
+        mkdir -p \"$AISHELL_CLAUDE_ADD_DIR/.claude\"
+        ln -sfn \"$HOME/.agents/skills\" \"$AISHELL_CLAUDE_ADD_DIR/.claude/skills\"
+        chown_tree \"$AISHELL_CLAUDE_ADD_DIR\"
     fi
-done
+}
 
-# Symlink ~/.m2/repository to the shared Maven cache so bbin (which calls
-# tools.deps with -Srepro and writes to the default ~/.m2/repository) finds
-# the pre-warmed deps. Only do this when $HOME/.m2 does NOT already exist
-# — this preserves any user-supplied bind mount (host ~/.m2 → container)
-# and avoids leaking a container-only symlink onto the host filesystem.
-if [ ! -e \"$HOME/.m2\" ]; then
-    mkdir -p \"$HOME/.m2\"
-    chown \"$USER_ID:$GROUP_ID\" \"$HOME/.m2\"
-    ln -sfn /usr/local/share/m2 \"$HOME/.m2/repository\"
-    chown -h \"$USER_ID:$GROUP_ID\" \"$HOME/.m2/repository\"
-fi
+# The steps that need root, run through as_root_clean
+root_setup() {
+    local mountinfo=/proc/self/mountinfo dir
 
-# Configure git safe.directory to trust the mounted project path (GIT-02)
-# PWD is set by docker run -w flag
-# Must run after home directory exists (git config --global needs $HOME/.gitconfig writable)
-# Must run before exec gosu (runs as root, can write to the gitconfig that will be owned by user)
-if [ -n \"$PWD\" ]; then
-    git config --global --add safe.directory \"$PWD\"
-fi
-
-# Setup passwordless sudo for the user
-echo \"$ACTUAL_USER ALL=(ALL) NOPASSWD:ALL\" > /etc/sudoers.d/developer
-chmod 0440 /etc/sudoers.d/developer
-
-# Source custom bashrc if starting bash
-if [ \"$1\" = \"/bin/bash\" ] || [ \"$1\" = \"bash\" ]; then
-    # Only add source line if not already present
-    if ! grep -q \"source /etc/bash.aishell\" \"$HOME/.bashrc\" 2>/dev/null; then
-        echo \"source /etc/bash.aishell\" >> \"$HOME/.bashrc\"
+    # Adjust developer group GID and user UID to match host (skip if already correct)
+    if [ \"$(id -g developer)\" != \"$GROUP_ID\" ]; then
+        groupmod -g \"$GROUP_ID\" developer 2>/dev/null || true
     fi
-fi
-
-# Generate harness aliases for interactive shell use
-# Mirrors what 'aishell <harness>' does with config defaults
-ALIAS_FILE=\"$HOME/.bash_aliases\"
-: > \"$ALIAS_FILE\"
-for var in \"${!HARNESS_ALIAS_@}\"; do
-    cmd=\"${!var}\"
-    if [ -n \"$cmd\" ]; then
-        name=\"${var##*_}\"
-        name=\"$(echo \"$name\" | tr 'A-Z' 'a-z')\"
-        echo \"alias $name='$cmd'\" >> \"$ALIAS_FILE\"
+    if [ \"$(id -u developer)\" != \"$USER_ID\" ]; then
+        usermod -u \"$USER_ID\" developer 2>/dev/null || true
     fi
-done
-chown \"$USER_ID:$GROUP_ID\" \"$ALIAS_FILE\"
+    usermod -d \"$HOME\" developer 2>/dev/null || true
 
-# Ensure aliases are sourced from bashrc
-if ! grep -q \".bash_aliases\" \"$HOME/.bashrc\" 2>/dev/null; then
-    echo '[ -f ~/.bash_aliases ] && . ~/.bash_aliases' >> \"$HOME/.bashrc\"
-fi
+    # Home and the XDG standard directories (apps expect these to be
+    # writable), unless they lie in a mount
+    if ! in_mount \"$mountinfo\" \"$HOME\"; then
+        mkdir -p \"$HOME\"
+        chown \"$USER_ID:$GROUP_ID\" \"$HOME\"
+    fi
+    if ! in_mount \"$mountinfo\" \"$HOME/.local\"; then
+        mkdir -p \"$HOME/.local/state\" \"$HOME/.local/share\" \"$HOME/.local/bin\"
+        chown_tree \"$HOME/.local\"
+    fi
+
+    # Sync shared bbin + Maven caches to the host UID so the developer user
+    # can install/remove packages at runtime (build-time runs as root).
+    for dir in /usr/local/share/bbin \\
+               /usr/local/share/m2 \\
+               /usr/local/share/gitlibs \\
+               /usr/local/share/clojure-config \\
+               /usr/local/share/deps.clj; do
+        if [ -d \"$dir\" ]; then
+            chown -R \"$USER_ID:$GROUP_ID\" \"$dir\"
+        fi
+    done
+
+    # Set up passwordless sudo for the Sandbox user
+    echo \"developer ALL=(ALL) NOPASSWD:ALL\" > /etc/sudoers.d/developer
+    chmod 0440 /etc/sudoers.d/developer
+
+    link_claude_add_dir \"$mountinfo\"
+
+    # Bootstrap readiness sentinels for aishell ps (see docker/bootstrap.clj).
+    # /tmp lives on the writable layer (not tmpfs), so sentinels persist across
+    # docker stop/start. Removing them here ensures a config change from
+    # pre_start to no-pre_start surfaces as bootstrap=none on the next start
+    # instead of a stale done/failed.
+    rm -f /tmp/aishell.entrypoint-done /tmp/pre-start.done /tmp/pre-start.failed
+
+    # WORKAROUND(bbin-gensym-tmp): bbin shims exec bb, so fs/delete-on-exit never
+    # fires and each shim's temp deps.edn stays in /tmp; a leftover owned by
+    # another UID blocks every bbin script. The glob also covers the per-user
+    # names the Dockerfile patches in. Drop together with the sed there
+    # (aix-01m1ms2ngp23).
+    rm -f /tmp/bbin*
+}
 
 # Folder Playbook Skills: aishell binds each folder Playbook's root read-only
 # at /aishell/playbooks/<name> and sets AISHELL_PLAYBOOK_LINKS to the
 # <name>/<skill> pairs to link into ~/.agents/skills, so a link inside the
 # Playbook resolves in the container, never on the host (ADR 0014).
-if [ -n \"${AISHELL_PLAYBOOK_LINKS:-}\" ]; then
-    for link in $AISHELL_PLAYBOOK_LINKS; do
-        # Only <name>/<skill> pairs of a-z, 0-9 and single dashes, so a value
-        # set through config cannot write outside ~/.agents/skills
-        [[ \"$link\" =~ ^[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*$ ]] || continue
-        ln -sfnT \"/aishell/playbooks/${link%%/*}/skills/${link#*/}\" \"$HOME/.agents/skills/${link#*/}\"
-        chown -h \"$USER_ID:$GROUP_ID\" \"$HOME/.agents/skills/${link#*/}\"
-    done
-fi
+link_playbook_skills() {
+    local link
+    if [ -n \"${AISHELL_PLAYBOOK_LINKS:-}\" ]; then
+        for link in $AISHELL_PLAYBOOK_LINKS; do
+            # Only <name>/<skill> pairs of a-z, 0-9 and single dashes, so no
+            # link lands outside ~/.agents/skills
+            [[ \"$link\" =~ ^[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*$ ]] || continue
+            ln -sfnT \"/aishell/playbooks/${link%%/*}/skills/${link#*/}\" \"$HOME/.agents/skills/${link#*/}\"
+        done
+    fi
+}
 
-# Playbook Skills for Claude Code, which does not read ~/.agents/skills:
-# aishell sets AISHELL_CLAUDE_ADD_DIR when the start has Playbook Skills and
-# passes the same folder to Claude with --add-dir (ADR 0014).
-if [ -n \"${AISHELL_CLAUDE_ADD_DIR:-}\" ]; then
-    mkdir -p \"$AISHELL_CLAUDE_ADD_DIR/.claude\"
-    ln -sfn \"$HOME/.agents/skills\" \"$AISHELL_CLAUDE_ADD_DIR/.claude/skills\"
-    chown -hR \"$USER_ID:$GROUP_ID\" \"$AISHELL_CLAUDE_ADD_DIR\"
-fi
+# The writes under ~ the Sandbox user can make anyway, run as the Sandbox
+# user, so a mounted ~/.gitconfig or ~/.bashrc gets its lines without root
+# writing into a mount. $1 is the working directory, $2 the command's first
+# word.
+user_setup() {
+    local alias_file=\"$HOME/.bash_aliases\" var cmd name
+
+    # Symlink ~/.m2/repository to the shared Maven cache so bbin (which calls
+    # tools.deps with -Srepro and writes to the default ~/.m2/repository) finds
+    # the pre-warmed deps. Only when $HOME/.m2 does not already exist, which
+    # preserves any user-supplied bind mount (host ~/.m2 -> container) and
+    # avoids leaking a container-only symlink onto the host filesystem.
+    if [ ! -e \"$HOME/.m2\" ]; then
+        mkdir -p \"$HOME/.m2\"
+        ln -sfn /usr/local/share/m2 \"$HOME/.m2/repository\"
+    fi
+
+    # Configure git safe.directory to trust the mounted project path (GIT-02)
+    if [ -n \"$1\" ]; then
+        git config --global --add safe.directory \"$1\"
+    fi
+
+    # Source custom bashrc if starting bash
+    if [ \"$2\" = \"/bin/bash\" ] || [ \"$2\" = \"bash\" ]; then
+        if ! grep -q \"source /etc/bash.aishell\" \"$HOME/.bashrc\" 2>/dev/null; then
+            echo \"source /etc/bash.aishell\" >> \"$HOME/.bashrc\"
+        fi
+    fi
+
+    # Generate harness aliases for interactive shell use
+    # Mirrors what 'aishell <harness>' does with config defaults
+    : > \"$alias_file\"
+    for var in \"${!HARNESS_ALIAS_@}\"; do
+        cmd=\"${!var}\"
+        if [ -n \"$cmd\" ]; then
+            name=\"${var##*_}\"
+            name=\"$(echo \"$name\" | tr 'A-Z' 'a-z')\"
+            echo \"alias $name='$cmd'\" >> \"$alias_file\"
+        fi
+    done
+
+    # Ensure aliases are sourced from bashrc
+    if ! grep -q \".bash_aliases\" \"$HOME/.bashrc\" 2>/dev/null; then
+        echo '[ -f ~/.bash_aliases ] && . ~/.bash_aliases' >> \"$HOME/.bashrc\"
+    fi
+
+    link_playbook_skills
+}
+
+as_root_clean /bin/bash -c \"set -e
+$(declare -f mount_points in_mount chown_tree link_claude_add_dir root_setup)
+root_setup\"
+
+as_user /bin/bash -c \"set -e
+$(declare -f link_playbook_skills user_setup)
+\"'user_setup \"$@\"' user_setup \"$WORKDIR\" \"${1:-}\"
+
+export HOME=$USER_HOME
 
 # Add harness bin directories to PATH if they exist
 export PATH=\"$HOME/.local/bin:${BABASHKA_BBIN_BIN_DIR:-/usr/local/share/bbin/bin}:/usr/local/bin:$PATH\"
@@ -576,53 +678,36 @@ fi
 # Suppress Claude Code npm vs native installer warning (npm install still works)
 export DISABLE_INSTALLATION_CHECKS=1
 
-# Bootstrap readiness sentinels for `aishell ps` (see docker/bootstrap.clj).
-# /tmp lives on the writable layer (not tmpfs), so sentinels persist across
-# docker stop/start. Removing them here ensures a config change from
-# pre_start to no-pre_start surfaces as bootstrap=none on the next start
-# instead of a stale done/failed.
-#
-# `aishell.entrypoint-done` is touched immediately before `exec gosu` and
-# gates `:ready` in the probe — without it, a consumer that exec'd in the
-# moment docker reported the container `Up` could land before the alias
-# file (and other entrypoint setup) had been written.
-rm -f /tmp/aishell.entrypoint-done /tmp/pre-start.done /tmp/pre-start.failed
-
-# WORKAROUND(bbin-gensym-tmp): bbin shims exec bb, so fs/delete-on-exit never
-# fires and each shim's temp deps.edn stays in /tmp; a leftover owned by
-# another UID blocks every bbin script. The glob also covers the per-user
-# names the Dockerfile patches in. Drop together with the sed there
-# (aix-01m1ms2ngp23).
-rm -f /tmp/bbin*
-
 # Execute pre-start command if specified (PRE-01, PRE-02, PRE-03)
 # Runs as developer user so caches (.m2, .npm, etc.) go to the right place
 # Use sudo in pre_start if root is needed for specific commands
 if [[ -n \"${PRE_START:-}\" ]]; then
     # Subshell, backgrounded with &, captures pre_start exit code and writes
     # the corresponding sentinel. The subshell survives the entrypoint's
-    # `exec` below: the launching shell is replaced by the foreground
+    # exec below: the launching shell is replaced by the foreground
     # command, the subshell is re-parented to PID 1, and continues running
     # until pre_start finishes.
     #
-    # `set +e` is mandatory here. The entrypoint declares `set -e` at the
-    # top of the script, which is inherited by the subshell — without
-    # disabling it, a non-zero gosu exit would abort the subshell *before*
+    # set +e is mandatory here. The entrypoint declares set -e at the
+    # top of the script, which is inherited by the subshell; without
+    # disabling it, a non-zero gosu exit would abort the subshell before
     # the if/else runs, and no failed sentinel would ever be written.
     (
       set +e
-      gosu \"$USER_ID:$GROUP_ID\" sh -c \"$PRE_START\" > /tmp/pre-start.log 2>&1
+      as_user sh -c \"$PRE_START\" > /tmp/pre-start.log 2>&1
       ec=$?
       if [ $ec -eq 0 ]; then
-        touch /tmp/pre-start.done
+        as_root_clean touch /tmp/pre-start.done
       else
         echo \"$ec\" > /tmp/pre-start.failed
       fi
     ) &
 fi
 
-# Validate TERM has terminfo entry; fallback to xterm-256color if missing
-if command -v infocmp >/dev/null 2>&1 && ! infocmp \"$TERM\" >/dev/null 2>&1; then
+# Validate TERM has terminfo entry; fallback to xterm-256color if missing.
+# infocmp runs as the Sandbox user: TERM and TERMINFO come from the container
+# env.
+if [ -x /usr/bin/infocmp ] && ! as_user /usr/bin/infocmp \"$TERM\" >/dev/null 2>&1; then
     export TERM=xterm-256color
 fi
 
@@ -630,15 +715,14 @@ fi
 export LANG=C.UTF-8
 export LC_ALL=C.UTF-8
 
-# Entrypoint setup complete — touch the sentinel before exec so the probe
-# in docker/bootstrap.clj can flip `:ready` true. Placed after the pre_start
-# `&` launch so it never blocks on pre_start (the launch itself is sync; only
+# Entrypoint setup complete: touch the sentinel before exec so the probe
+# in docker/bootstrap.clj can flip :ready true. Placed after the pre_start
+# & launch so it never blocks on pre_start (the launch itself is sync; only
 # the subshell body runs in the background).
-touch /tmp/aishell.entrypoint-done
-chown \"$USER_ID:$GROUP_ID\" /tmp/aishell.entrypoint-done
+as_root_clean /bin/sh -c 'touch /tmp/aishell.entrypoint-done && chown \"$USER_ID:$GROUP_ID\" /tmp/aishell.entrypoint-done'
 
 # Execute command as developer user
-exec gosu \"$USER_ID:$GROUP_ID\" \"$@\"
+exec \"$GOSU\" \"$USER_ID:$GROUP_ID\" \"$@\"
 ")
 
 (def bashrc-content

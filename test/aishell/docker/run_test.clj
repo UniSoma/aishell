@@ -852,3 +852,48 @@
           (doseq [argv [launch (exec-args {:config cfg :state all-enabled})]]
             (is (not-any? #(str/includes? (str %) "SUBPROCESS_ENV_SCRUB") argv) (pr-str v))
             (is (not-any? #(str/includes? (str %) "ignore_default_excludes") argv) (pr-str v))))))))
+
+
+;; The entrypoint's inputs come after config env and docker_args
+
+(defn- last-value
+  "The value of the last -e entry for `var` in argv."
+  [argv var]
+  (some->> (flag-values argv "-e")
+           (filter #(str/starts-with? % (str var "=")))
+           last
+           (#(subs % (inc (count var))))))
+
+(deftest entrypoint-identity-is-aishells-whatever-config-sets
+  (doseq [[label config] [["env map" {:env {:LOCAL_UID "0" :LOCAL_GID "0" :LOCAL_HOME "/root"}}]
+                          ["env list" {:env ["LOCAL_UID=0" "LOCAL_GID=0" "LOCAL_HOME=/root"]}]
+                          ["docker_args -e" {:docker_args ["-e" "LOCAL_UID=0" "--env=LOCAL_GID=0"
+                                                           "-e" "LOCAL_HOME=/root"]}]]
+          path [:sandbox :exec]]
+    (testing (str label " on the " (name path) " argv")
+      (let [argv (path (launch-outcome {:config (assoc config :security_profile "strict") :state {}}))]
+        (is (= (str (#'run/get-uid)) (last-value argv "LOCAL_UID")))
+        (is (= (str (#'run/get-gid)) (last-value argv "LOCAL_GID")))
+        (is (not= "/root" (last-value argv "LOCAL_HOME")))
+        (is (= "aishell:test" (last argv)))))))
+
+(deftest ordinary-env-and-docker-args-keep-working
+  (let [argv (:sandbox (launch-outcome {:config {:env {:FOO "bar"} :docker_args ["--cpus" "2" "-e" "BAR=1"]}
+                                        :state {}}))]
+    (is (= "bar" (last-value argv "FOO")))
+    (is (= "1" (last-value argv "BAR")))
+    (is (= ["2"] (flag-values argv "--cpus")))
+    (is (= "aishell:test" (last argv)))))
+
+(deftest config-env-and-mounts-that-reach-the-root-entrypoint-stop-the-launch
+  (doseq [[config entry] [[{:env {:AISHELL_CLAUDE_ADD_DIR "/"}} "env: AISHELL_CLAUDE_ADD_DIR"]
+                          [{:env ["AISHELL_CLAUDE_ADD_DIR=/"]} "env: AISHELL_CLAUDE_ADD_DIR"]
+                          [{:env {:LD_PRELOAD "/x.so"}} "env: LD_PRELOAD"]
+                          [{:mounts ["/tmp:/etc"]} "mounts: /tmp:/etc"]
+                          [{:docker_args ["--entrypoint" "bash"]} "docker_args: --entrypoint bash"]
+                          [{:docker_args ["ubuntu" "id"]} "docker_args: ubuntu"]]
+          profile ["default" "strict"]]
+    (testing (str (pr-str config) " under " profile)
+      (is (str/includes? (str (:error (launch-outcome {:config (assoc config :security_profile profile)
+                                                       :state {}})))
+                         entry)))))

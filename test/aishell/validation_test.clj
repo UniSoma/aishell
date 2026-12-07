@@ -132,7 +132,8 @@
 (deftest refused-docker-args-exit-naming-each-entry
   (doseq [flag ["--privileged" "--cap-add" "--cap-drop" "--security-opt" "--network"
                 "--net" "--runtime" "--pid" "--userns" "--ipc" "--uts" "--cgroupns"
-                "--device" "--device-cgroup-rule" "--volumes-from"]]
+                "--device" "--device-cgroup-rule" "--volumes-from"
+                "--entrypoint" "--env-file" "--health-cmd"]]
     (testing (str flag " written with =")
       (let [{:keys [error]} (refuse-docker-args {:docker-args [(str flag "=x")]})]
         (is (some? error) flag)
@@ -179,3 +180,82 @@
     (is (str/includes? warnings "--network=host"))
     (is (str/includes? warnings "/var/run/docker.sock"))
     (is (= 3 (count (re-seq #"--unsafe-docker-args let through" warnings))))))
+
+
+;; docker_args, mounts and env entries that reach what the entrypoint does as root
+
+(defn- refused
+  "The entries refused-entries reports for `inputs`, as [key entry] pairs."
+  [inputs]
+  (mapv (juxt :key :entry) (validation/refused-entries inputs)))
+
+(deftest tokens-docker-reads-as-the-image-or-its-command-are-refused
+  (testing "a token after the flags"
+    (is (= [["docker_args" "ubuntu"] ["docker_args" "bash"]]
+           (refused {:docker-args ["--cpus" "2" "ubuntu" "bash"]}))))
+  (testing "-- and every token after it"
+    (is (= [["docker_args" "--"] ["docker_args" "id"]]
+           (refused {:docker-args ["--" "id"]}))))
+  (testing "a token after a no-value flag, long or grouped short"
+    (is (= [["docker_args" "img"]] (refused {:docker-args ["--init" "img"]})))
+    (is (= [["docker_args" "img"]] (refused {:docker-args ["-it" "img"]})))))
+
+(deftest flag-values-are-not-positional
+  (is (= [] (refused {:docker-args ["--init" "--rm" "-it" "--cpus" "2" "-e" "BAR=1"
+                                    "--hostname=box" "--tmpfs" "/tmp" "-v" "/data:/data"
+                                    "-w" "/work" "-u" "1000" "--gpus" "all" "-eFOO=1"
+                                    "--add-host" "db:10.0.0.1" "-p" "8080:80"]}))))
+
+(deftest env-names-the-entrypoint-or-bash-reads-are-refused-in-docker-args
+  (doseq [docker-args [["-e" "AISHELL_CLAUDE_ADD_DIR=/"] ["--env" "LD_PRELOAD=/x.so"]
+                       ["--env=BASH_ENV=/x"] ["-eLD_LIBRARY_PATH=/x"] ["-ie" "SHELLOPTS"]
+                       ["-e" "ENV=/x"] ["-e" "BASHOPTS=x"] ["-e" "BASH_FUNC_id%%=() { :; }"]
+                       ["-e=LD_AUDIT=/x"]]]
+    (testing (pr-str docker-args)
+      (is (= 1 (count (refused {:docker-args docker-args}))))))
+  (testing "other names pass"
+    (is (= [] (refused {:docker-args ["-e" "FOO=1" "--env=PATH_X=1" "-e" "LOCAL_UID=0"]})))))
+
+(deftest env-names-the-entrypoint-or-bash-reads-are-refused-in-config-env
+  (is (= [["env" "AISHELL_PLAYBOOK_LINKS"] ["env" "LD_PRELOAD"] ["env" "BASH_ENV"]]
+         (refused {:env-names ["FOO" "AISHELL_PLAYBOOK_LINKS" "LD_PRELOAD" "BASH_ENV" "LOCAL_UID"]}))))
+
+(deftest destinations-over-system-paths-are-refused-in-docker-args
+  (doseq [docker-args [["-v" "/x:/etc"] ["-v/x:/usr/local/bin/entrypoint.sh"] ["--volume=vol:/lib64:ro"]
+                       ["-v" "/etc"] ["--tmpfs" "/usr/local"] ["--tmpfs=/sbin:rw"]
+                       ["--mount" "type=bind,src=/x,dst=/etc/ld.so.preload"]
+                       ["--mount" "type=tmpfs,destination=/bin"] ["--mount=type=volume,target=/lib"]
+                       ["--mount" "type=bind,\"src=/a,b\",target=/libx32"]
+                       ["-v" "/x://etc"] ["-v" "/x:/tmp/../usr"] ["-v" "/x:/usr/"] ["-v" "/x:/"]]]
+    (testing (pr-str docker-args)
+      (is (= 1 (count (refused {:docker-args docker-args})))))))
+
+(deftest destinations-beside-system-paths-pass
+  (is (= [] (refused {:docker-args ["-v" "/x:/etcetera" "-v" "/x:/home/me/.local" "--tmpfs" "/tmp"
+                                    "--mount" "type=bind,src=/x,dst=/opt/usr"]
+                      :mount-destinations [["/x:/srv/bin" "/srv/bin"] ["/x" "/x"]]}))))
+
+(deftest config-mounts-over-system-paths-are-refused
+  (is (= [["mounts" "/x:/etc"] ["mounts" "/usr/share/x"]]
+         (refused {:mount-destinations [["/x:/etc" "/etc"] ["/home/me/y" "/home/me/y"]
+                                        ["/usr/share/x" "/usr/share/x"]]}))))
+
+(deftest unsafe-docker-args-lets-entrypoint-refusals-through
+  (let [{:keys [error warnings]} (refuse-docker-args {:docker-args ["--entrypoint" "bash" "-e" "LD_PRELOAD=/x" "img"]
+                                                      :unsafe? true})]
+    (is (nil? error))
+    (is (= 3 (count (re-seq #"--unsafe-docker-args let through" warnings))))))
+
+(deftest a-mount-destination-is-read-as-docker-reads-it
+  (doseq [value ["type=bind,src=/x,TARGET=/etc" "type=bind,src=/x,Dst=/etc"
+                 "type=bind,src=/x,dst=/home/u/y,target=/usr/local/bin"
+                 "type=bind,src=/x,target=/home/u/y\ndst=/etc"]]
+    (testing (pr-str value)
+      (is (= 1 (count (refused {:docker-args ["--mount" value]}))))))
+  (testing "a volume name that looks like a drive letter"
+    (is (= 1 (count (refused {:docker-args ["-v" "a:/etc"]}))))))
+
+(deftest a-flag-left-without-its-value-is-refused
+  (doseq [docker-args [["--hostname"] ["--cpus" "2" "-e"] ["-itv"]]]
+    (testing (pr-str docker-args)
+      (is (= [["docker_args" (last docker-args)]] (refused {:docker-args docker-args}))))))
