@@ -424,7 +424,9 @@
                                  ["null" "null"]
                                  ["a top-level list" "[1, 2]"]
                                  ["projects not a map" "{\"projects\": \"x\"}"]
-                                 ["the entry not a map" "{\"projects\": {\"/aishell/claude-playbooks\": 5}}"]]]
+                                 ["the entry not a map" "{\"projects\": {\"/aishell/claude-playbooks\": 5}}"]
+                                 ["a second value after the object" "{\"a\": 1} {\"b\": 2}"]
+                                 ["a torn tail after the object" "{\"a\": 1}\n\"stale\": true}"]]]
           (testing label
             (spit path content)
             (let [{:keys [argv error]} (build-outcome :sandbox home project {:playbooks ["pb"]} {:with-claude true})]

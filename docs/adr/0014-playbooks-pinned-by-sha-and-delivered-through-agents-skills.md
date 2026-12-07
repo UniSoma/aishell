@@ -162,8 +162,9 @@ The write follows three rules:
 - **Only when the key is not already true.** Every Claude Code session on the
   host and in each Sandbox rewrites this file, so a read and write can lose a
   concurrent save. Checking first keeps the write to once per machine.
-- **Never stopping the start.** A file that is missing, empty or not a JSON
-  object gets a warning, and Claude Code asks as before.
+- **Never stopping the start.** A file that is empty or not exactly one JSON
+  object gets a warning, and Claude Code asks as before. A missing file is
+  first seeded with `{}`, so it gets the key.
 
 An in-place write cannot be atomic. aishell saves the old bytes to a copy in
 its state folder, then writes the new bytes over the file without truncating

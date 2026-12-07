@@ -16,6 +16,7 @@
   (:import [java.nio ByteBuffer]
            [java.nio.channels FileChannel]
            [java.nio.file Files OpenOption StandardOpenOption]
+           [java.io StringReader]
            [java.util Arrays]))
 
 (defn read-git-identity
@@ -780,8 +781,10 @@
    lose one of their saves. Writes in place: each running Sandbox binds this
    file by its inode, so replacing the file would cut them off from the host
    copy (ADR 0014).
-   A file that is missing, not JSON or not shaped as expected warns and is
-   left as it was. A write that fails puts the previous contents back and
+   A file that is not exactly one JSON object, or whose projects entry is not
+   shaped as expected, warns and is left as it was. A missing file gets
+   seeded with {} by ensure-harness-config-paths! before this runs, so it
+   ends up trusted. A write that fails puts the previous contents back and
    warns; when that fails too, the warning names the copy under the state
    folder that holds them. The start goes on either way."
   [home add-dir]
@@ -789,11 +792,14 @@
         trust-key ["projects" add-dir "hasTrustDialogAccepted"]]
     (try
       (let [old (Files/readAllBytes (fs/path path))
-            data (json/parse-string (String. old "UTF-8"))]
-        ;; An empty or null file reads as nil, which assoc-in would replace
-        ;; with a map holding only the trust key
-        (when-not (map? data)
-          (throw (ex-info "not a JSON object" {})))
+            ;; parse-string reads the first value and drops the rest, so a
+            ;; torn tail would be cut off and the file marked trusted
+            values (take 2 (json/parsed-seq (StringReader. (String. old "UTF-8"))))
+            data (first values)]
+        ;; An empty or null file reads as no value or nil, which assoc-in
+        ;; would replace with a map holding only the trust key
+        (when-not (and (= 1 (count values)) (map? data))
+          (throw (ex-info "not exactly one JSON object" {})))
         (when-not (true? (get-in data trust-key))
           (rewrite-in-place! path old
                              (.getBytes (json/generate-string (assoc-in data trust-key true) {:pretty true}) "UTF-8")
