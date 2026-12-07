@@ -6,7 +6,7 @@ type: bug
 priority: 2
 mode: afk
 created: '2026-12-07T14:13:18.962920201Z'
-updated: '2026-12-07T20:01:29.157847704Z'
+updated: '2026-12-07T21:43:24.878292546Z'
 closed: '2026-12-07T20:01:29.157847704Z'
 tags:
 - settled
@@ -15,6 +15,7 @@ links:
 - aix-01m98z2ksptz
 - aix-01m98z2m2wdx
 - aix-01m98zg4qs1f
+- aix-01m997c2svhw
 acceptance:
 - title: Config env (map and list) and docker_args -e/--env setting LOCAL_UID=0 leave the host uid as the last LOCAL_UID on the argv; the same holds for LOCAL_GID, LOCAL_HOME, AISHELL_PLAYBOOK_LINKS and AISHELL_CLAUDE_ADD_DIR, and the image tag stays the last token
   done: true
