@@ -6,7 +6,7 @@ type: bug
 priority: 2
 mode: afk
 created: '2026-12-07T14:13:18.962920201Z'
-updated: '2026-12-07T14:13:18.962920201Z'
+updated: '2026-12-07T15:00:15.366158584Z'
 tags:
 - needs-triage
 ---
@@ -69,3 +69,13 @@ A prototype of the first and third change passed the full suite (471 tests, 0 fa
 - Ordinary uses keep working: `env: {FOO: bar}` arrives as the last `FOO`, `docker_args: [--cpus, 2, -e, BAR=1]` keeps both, and the image tag stays the last token.
 
 Confirming that the Harness no longer runs as uid 0 under `strict` needs Docker on the host.
+
+## Notes
+
+**2026-12-07T15:00:15.366158584Z**
+
+Second path to the same class, through config `env` (aishell@f2329dc). aishell emits `AISHELL_PLAYBOOK_LINKS` and `AISHELL_CLAUDE_ADD_DIR` only when it uses them: `build-playbook-env-args` (`src/aishell/docker/run.clj:691-710`) adds the links only when the plan has folder Playbook Skills, and the add-dir folder only when `harness-add-dir` (`run.clj:684-689`) finds an enabled Harness with an add-dir flag. In any other start nothing comes after config `env` (`run.clj:907-909`) for those names, so `env: {AISHELL_CLAUDE_ADD_DIR: /}` reaches the root entrypoint as is. The entrypoint then runs `mkdir -p`, `ln -sfn` and `chown -hR "$USER_ID:$GROUP_ID" "$AISHELL_CLAUDE_ADD_DIR"` on that path (`src/aishell/docker/templates.clj:557-561`), which hands the Sandbox user every file under it. `AISHELL_PLAYBOOK_LINKS` reaches `ln -sfnT` and `chown -h` the same way (`templates.clj:544-552`); the pair regex at `templates.clj:548` keeps it inside ~/.agents/skills, but the add-dir block has no guard.
+
+Decision: the fix also refuses config `env` names that start with `AISHELL_`, under the same rule (no config value sets an input the root entrypoint reads), in both the map and the list form of `env`.
+
+Test to add: a config `env` map and a config `env` list setting `AISHELL_CLAUDE_ADD_DIR` in a start with no Playbook plan are refused.
