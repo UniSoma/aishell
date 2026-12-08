@@ -20,6 +20,7 @@ Complete reference for aishell configuration options, covering the global (`~/.a
   - [docker_args](#docker_args)
   - [resources](#resources)
   - [security_profile](#security_profile)
+  - [What strict does not yet hold against](#what-strict-does-not-yet-hold-against)
   - [pre_start](#pre_start)
   - [harness_args](#harness_args)
   - [pi_packages](#pi_packages)
@@ -92,7 +93,7 @@ With `extends: global` (the default), aishell merges the project config over the
 | **Maps** | `env`, `resources` | Shallow merge (project overrides global keys) | Global: `{DEBUG: "false"}`<br/>Project: `{DEBUG: "true"}`<br/>Result: `{DEBUG: "true"}` |
 | **Map-of-lists** | `harness_args` | Merge keys, concatenate per-harness lists | Global: `{claude: ["--verbose"]}`<br/>Project: `{claude: ["--model", "sonnet"]}`<br/>Result: `{claude: ["--verbose", "--model", "sonnet"]}` |
 | **Scalars** | `pre_start`, `claude_isolation` | Project replaces global | Global: `pre_start: "echo hi"`<br/>Project: `pre_start: ["echo", "bye"]`<br/>Result: `"echo && bye"` |
-| **Stricter wins** | `security_profile` | The stricter profile applies, so a project cannot relax a global `strict` | Global: `strict`<br/>Project: `default`<br/>Result: `strict` |
+| **Stricter wins** | `security_profile` | The stricter profile applies, so a project `default` does not relax a global `strict`; a project `extends: none` drops it ([What strict does not yet hold against](#what-strict-does-not-yet-hold-against)) | Global: `strict`<br/>Project: `default`<br/>Result: `strict` |
 | **Custom** | `detection` | Custom merge (see [detection](#detection)) | Enabled: project wins<br/>Patterns: map merge<br/>Allowlist: concatenate |
 | **Global-only** | `pi_packages`, `update_check` | Not merged (global config only) | Project values ignored with warning |
 
@@ -455,7 +456,7 @@ token, or a mounted ssh-agent socket, avoids exposing the keys themselves.
 
 **Security warning:** Mounting sensitive paths (e.g., `/`, `/etc/passwd`, `~/.aws`, `~/.ssh` private keys) triggers warnings.
 
-**Refused entries:** A mount whose host path names `docker.sock` is refused: it would let the Sandbox control the Docker daemon. So is a mount whose container path is `/`, or is or lies under `/etc`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64` or `/libx32`, where the entrypoint, `gosu` and the files the dynamic loader reads live; a source-only entry such as `/usr/share/fonts` mounts at its host path, so it counts too. Mounts under your home are not refused: the entrypoint's root writes under your home skip mount points. Put `--unsafe-docker-args` before the command (`aishell --unsafe-docker-args claude`) to let it through; `--unsafe` does not.
+**Refused entries:** A mount whose host path names `docker.sock` is refused: it would let the Sandbox control the Docker daemon. So is a mount whose container path is `/`, or is or lies under `/etc`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64` or `/libx32`, where the entrypoint, `gosu` and the files the dynamic loader reads live; a source-only entry such as `/usr/share/fonts` mounts at its host path, so it counts too. `/usr/local/share` and what lies under it are allowed, for every kind of mount, so a cache volume such as `myproject-m2:/usr/local/share/m2` mounts. At every start the entrypoint, as root, gives your user the `bbin`, `m2`, `gitlibs`, `clojure-config` and `deps.clj` folders there, whatever is mounted on them ([What strict does not yet hold against](#what-strict-does-not-yet-hold-against)). Mounts under your home are not refused: the entrypoint's root writes under your home skip mount points. Put `--unsafe-docker-args` before the command (`aishell --unsafe-docker-args claude`) to let it through; `--unsafe` does not.
 
 **SSH Keys Security Note:**
 
@@ -647,7 +648,7 @@ inside a Sandbox with a read-only, pinned Harness volume is on you. See [ADR 000
 | a token Docker would read as the image or its command, such as `ubuntu` after the flags, or `--` | Replaces the image or the command |
 | a flag that takes a value with none after it, such as a trailing `-e` | Docker takes the token aishell puts after it as its value |
 | `-e`/`--env` with a [refused name](#env) | Reaches what the entrypoint or bash reads as root |
-| `-v`/`--volume`, `--mount` or `--tmpfs` with a container path over a system path ([mounts](#mounts)) | Replaces files the entrypoint runs as root |
+| `-v`/`--volume`, `--mount` or `--tmpfs` with a container path over a system path, other than `/usr/local/share` ([mounts](#mounts)) | Replaces files the entrypoint runs as root |
 
 The only way past is the Global flag `--unsafe-docker-args`, put before the command (`aishell --unsafe-docker-args claude`). It prints one warning for each entry it lets through, on every start. `--unsafe` does not apply. The list is fixed in aishell; config cannot shorten it ([ADR 0006](adr/0006-harden-on-docker-with-an-egress-proxy.md)). `aishell check` reports refused entries as failures.
 
@@ -723,6 +724,30 @@ security_profile: strict
 **Merge behavior:** The stricter profile wins: a global `strict` cannot be relaxed by a project `default`. With `extends: none` the global config is dropped, the global profile with it.
 
 **Precedence:** the profile's flags go before `resources` and `docker_args`, so a `docker_args` entry that `--unsafe-docker-args` lets through takes effect after them.
+
+**Gaps:** a Harness that can edit the project or Local config can still get past `strict` at the next start. Set `strict` in the global config, and read [What strict does not yet hold against](#what-strict-does-not-yet-hold-against).
+
+---
+
+### What strict does not yet hold against
+
+`strict` limits what a process inside a running Sandbox can do. It does not yet stop a Harness that can rewrite a config file from getting more at the next start. The project config and the [Local config](#local-config) sit in the project folder, which the Sandbox mounts read-write, and aishell reads both on every start. A Harness that edits them can:
+
+- **Drop the profile.** `extends: none` in the project config drops the global config, and the global `strict` with it.
+- **Add host mounts.** aishell refuses a mount source only when it names `docker.sock`. Any other host folder mounts, `~/.aishell` included. A config `mounts` entry of `/` or of a few credential paths, such as `~/.ssh` keys, prints a warning and mounts anyway; a `docker_args` `-v` prints nothing.
+- **Change the Project extension.** aishell builds a changed `.aishell/Dockerfile` at the next start without asking. That Dockerfile runs as root at build time and can replace the entrypoint.
+- **Reach the entrypoint, which runs as root.** aishell refuses the entries listed under [docker_args](#docker_args), [env](#env) and [mounts](#mounts), and these ways remain:
+  - A mount destination can pass through a symlink to a system path when the symlink sits in a mount the Harness can write: the project, another host folder, or a named volume such as a cache volume. aishell checks the destination as text and does not follow the link.
+  - A host folder mounted at `/tmp`: root removes, creates and changes the owner of files there by name, and follows a symlink planted in their place.
+  - A host folder or volume mounted at or under `/usr/local/share`: on every start, under every profile, root runs `chown -R` to your uid on the `bbin`, `m2`, `gitlibs`, `clojure-config` and `deps.clj` folders there, whatever is mounted on them.
+  - On a host whose uid is not 1000, `usermod -u` gives your user the files of uid 1000 under `/home/developer`, inside mounts too.
+  - Variables that glibc and bash read in the root entrypoint, such as `LOCPATH`, `GCONV_PATH`, `GLIBC_TUNABLES` and `GLOBIGNORE`. aishell does not refuse them.
+  - `docker_args` `--use-api-socket` mounts the Docker API socket, and aishell does not refuse it.
+  - With `pi_packages` set, the Harness volume is writable, and the next package install runs a file from it as root.
+  - Root processes VS Code may start through `docker exec` inherit the container's environment. aishell has not checked what VS Code runs there.
+  - A root process started later, such as one from `docker exec -u root`, reads what is mounted under `/usr/local/share`, for example Perl modules from `/usr/local/share/perl`.
+
+Put `security_profile: strict` in the global config, `~/.aishell/config.yaml`. A project-only `strict` is one edit away from `default`. A global `strict` still falls to the project's `extends: none` and to the rest of the list above. The fix in progress is a Sandbox that never runs a process as root: the entrypoint's root steps move into the image build, and under `strict` the kernel stops any process from becoming root.
 
 ---
 

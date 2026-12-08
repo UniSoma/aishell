@@ -885,6 +885,28 @@
     (is (= ["2"] (flag-values argv "--cpus")))
     (is (= "aishell:test" (last argv)))))
 
+(deftest the-users-cache-volumes-under-usr-local-share-start
+  (doseq [profile ["default" "strict"]]
+    (testing profile
+      (let [{:keys [error sandbox]} (launch-outcome {:config {:security_profile profile
+                                                               :docker_args ["--volume=weave-m2:/usr/local/share/m2"
+                                                                             "--volume=weave-gitlibs:/usr/local/share/gitlibs"
+                                                                             "--volume=weave-npm:$HOME/.npm"]}
+                                                      :state {}})]
+        (is (nil? error))
+        (is (every? (set sandbox) ["--volume=weave-m2:/usr/local/share/m2"
+                                   "--volume=weave-gitlibs:/usr/local/share/gitlibs"]))
+        (is (some #(re-matches #"--volume=weave-npm:/.+/\.npm" %) sandbox))))))
+
+(deftest config-mounts-under-usr-local-share-start-and-lookalikes-stop
+  (is (nil? (:error (launch-outcome {:config {:mounts ["/x:/usr/local/share/m2:ro" "/usr/local/share/fonts"
+                                                       "/x://usr/local/share//m2" "/x:/usr/local/share/"]}
+                                     :state {}}))))
+  (doseq [entry ["/x:/usr/local/share/../bin" "/x:/usr/local/sharefoo"]]
+    (testing entry
+      (is (str/includes? (str (:error (launch-outcome {:config {:mounts [entry]} :state {}})))
+                         (str "mounts: " entry))))))
+
 (deftest config-env-and-mounts-that-reach-the-root-entrypoint-stop-the-launch
   (doseq [[config entry] [[{:env {:AISHELL_CLAUDE_ADD_DIR "/"}} "env: AISHELL_CLAUDE_ADD_DIR"]
                           [{:env ["AISHELL_CLAUDE_ADD_DIR=/"]} "env: AISHELL_CLAUDE_ADD_DIR"]

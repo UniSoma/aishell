@@ -102,7 +102,8 @@
 
 (def system-paths
   "Image folders a mount destination may not be, lie under or lie above: the
-   entrypoint, gosu, the shell and the dynamic loader's files live there."
+   entrypoint, gosu, the shell and the dynamic loader's files live there.
+   system-path-destination? lets /usr/local/share through."
   ["/etc" "/usr" "/bin" "/sbin" "/lib" "/lib32" "/lib64" "/libx32"])
 
 (defn- clean-path
@@ -117,12 +118,20 @@
                       [] (str/split path #"/"))]
     (str "/" (str/join "/" parts))))
 
+(defn- at-or-under? [path prefix]
+  (or (= prefix path) (str/starts-with? path (str prefix "/"))))
+
 (defn system-path-destination?
-  "True when the container path `dest` is /, a system path, or under one."
+  "True when the container path `dest` is /, a system path, or under one.
+   /usr/local/share and what lies under it, where the Foundation image keeps
+   its caches, are not system paths. `dest` is cleaned lexically, as Docker
+   cleans it; a symlink in it is not followed."
   [dest]
   (let [d (clean-path (str dest))]
-    (or (= "/" d)
-        (some (fn [p] (or (= p d) (str/starts-with? d (str p "/")))) system-paths))))
+    (boolean
+     (or (= "/" d)
+         (and (not (at-or-under? d "/usr/local/share"))
+              (some #(at-or-under? d %) system-paths))))))
 
 (defn- csv-fields
   "The comma-separated fields of a --mount value, read as CSV: a field in

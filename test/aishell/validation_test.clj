@@ -235,6 +235,31 @@
                                     "--mount" "type=bind,src=/x,dst=/opt/usr"]
                       :mount-destinations [["/x:/srv/bin" "/srv/bin"] ["/x" "/x"]]}))))
 
+(deftest the-users-cache-volumes-under-usr-local-share-pass
+  (is (= [] (refused {:docker-args ["--volume=weave-m2:/usr/local/share/m2"
+                                    "--volume=weave-gitlibs:/usr/local/share/gitlibs"
+                                    "--volume=weave-npm:$HOME/.npm"]}))))
+
+(deftest every-mount-kind-may-sit-under-usr-local-share
+  (doseq [docker-args [["-v" "/x:/usr/local/share/m2"] ["-v" "vol:/usr/local/share/m2:ro"]
+                       ["-v" "/usr/local/share/m2"] ["--tmpfs" "/usr/local/share/m2"]
+                       ["--mount" "type=bind,src=/x,dst=/usr/local/share/m2"]
+                       ["--mount" "type=volume,src=vol,target=/usr/local/share/gitlibs"]
+                       ["--mount" "type=tmpfs,destination=/usr/local/share/x"]
+                       ["-v" "vol:/usr/local/share"] ["-v" "vol:/usr/local/share/"]
+                       ["-v" "vol://usr/local/share//m2"]]]
+    (testing (pr-str docker-args)
+      (is (= [] (refused {:docker-args docker-args})))))
+  (testing "config mounts, host:dest and source-only"
+    (is (= [] (refused {:mount-destinations [["/x:/usr/local/share/m2" "/usr/local/share/m2"]
+                                             ["/usr/local/share/fonts" "/usr/local/share/fonts"]]})))))
+
+(deftest usr-destinations-outside-usr-local-share-are-refused
+  (doseq [dest ["/usr/local/share/../bin" "/usr/local/sharefoo" "/usr/local" "/usr" "/usr/local/share/m2/../../bin"]]
+    (testing dest
+      (is (= 1 (count (refused {:docker-args ["-v" (str "vol:" dest)]}))))
+      (is (= 1 (count (refused {:mount-destinations [[(str "/x:" dest) dest]]})))))))
+
 (deftest config-mounts-over-system-paths-are-refused
   (is (= [["mounts" "/x:/etc"] ["mounts" "/usr/share/x"]]
          (refused {:mount-destinations [["/x:/etc" "/etc"] ["/home/me/y" "/home/me/y"]
