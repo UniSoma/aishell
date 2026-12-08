@@ -6,11 +6,12 @@ type: bug
 priority: 3
 mode: afk
 created: '2026-12-07T19:18:18.961334907Z'
-updated: '2026-12-07T19:18:18.961334907Z'
+updated: '2026-12-08T00:37:19.215284724Z'
 tags:
 - security
 links:
 - aix-01m98dm4zkj4
+- aix-01m99hae42gf
 ---
 
 ## Description
@@ -28,3 +29,9 @@ links:
 Add `--gpus` to `refused-docker-flags`. `--unsafe-docker-args` still lets it through, as for the other refused flags, so a user who wants a GPU in the Sandbox keeps a way to have one. Tests: `[--gpus, all]` and `[--gpus=all]` are refused, and `aishell check` reports them. Update the docs that list the refused flags.
 
 Severity: it widens the kernel attack surface and gives the Sandbox host hardware. It is not root, so priority 3. Related to aix-01m98dm4zkj4 (refused-flag gaps). Confirming the device nodes appear needs Docker and an NVIDIA host.
+
+## Notes
+
+**2026-12-08T00:37:19.215284724Z**
+
+Absorbed by aix-01m99hae42gf (2026-12-08): under strict docker_args becomes an allow-list, which leaves --gpus out. Under default the deny-list fix here still applies; refine decides.

@@ -6,7 +6,7 @@ type: bug
 priority: 1
 mode: afk
 created: '2026-12-07T21:43:17.563766286Z'
-updated: '2026-12-08T00:36:24.927578561Z'
+updated: '2026-12-08T00:37:10.147392170Z'
 closed: '2026-12-08T00:36:24.927578561Z'
 tags:
 - security
@@ -26,6 +26,12 @@ acceptance:
   done: true
 links:
 - aix-01m98dm4zkj4
+- aix-01m98zg4qs1f
+- aix-01m99hadkcgm
+- aix-01m99hae42gf
+- aix-01m8cfkea9ac
+external_refs:
+- git:51ddbefa16db5e5b3308c6eae3d150b6ef23f7b3
 ---
 
 ## Description

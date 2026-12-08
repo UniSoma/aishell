@@ -6,12 +6,13 @@ type: bug
 priority: 2
 mode: hitl
 created: '2026-12-07T19:18:18.668204598Z'
-updated: '2026-12-07T19:25:42.267098770Z'
+updated: '2026-12-08T00:37:19.124079193Z'
 tags:
 - security
 links:
 - aix-01m98dm4zkj4
 - aix-01m98zg4qs1f
+- aix-01m99hadkcgm
 ---
 
 ## Description
@@ -35,3 +36,9 @@ This needs its own design. A Project extension is meant to run arbitrary build s
 - Mount the active dir read-only inside the Sandbox. The Local config sits there too, so this overlaps aix-01m98dm4zkj4's "who can trigger it".
 
 Sibling of aix-01m98dm4zkj4 (config can run the Harness as root under `strict`). It is filed apart because it needs its own design. Checking it needs Docker on the host.
+
+## Notes
+
+**2026-12-08T00:37:19.124079193Z**
+
+Absorbed by aix-01m99hadkcgm (2026-12-08): under strict the active config dir, which holds this Dockerfile, mounts read-only. Close together with it.
