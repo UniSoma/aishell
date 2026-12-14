@@ -6,7 +6,7 @@ type: chore
 priority: 2
 mode: hitl
 created: '2026-10-28T14:38:14.014736980Z'
-updated: '2026-10-28T15:54:47.070477986Z'
+updated: '2026-12-14T15:13:48.158073147Z'
 tags:
 - needs-triage
 acceptance:
@@ -16,6 +16,7 @@ acceptance:
   done: false
 links:
 - aix-01m61kh6dddr
+- aix-01m9thvy4an9
 ---
 
 ## Description
